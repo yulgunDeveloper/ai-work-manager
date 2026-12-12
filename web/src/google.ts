@@ -1,0 +1,59 @@
+/** Google Identity Services: ID token for sign-in, separate read-only consent for Calendar. */
+declare global { interface Window { google?: any } }
+
+const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
+export const MOCK_AUTH = import.meta.env.VITE_MOCK_AUTH === '1';
+export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly';
+
+let loading: Promise<void> | null = null;
+export function loadGis(): Promise<void> {
+  if (window.google?.accounts) return Promise.resolve();
+  loading ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => { loading = null; reject(new Error('Google 로그인 스크립트를 불러오지 못했습니다.')); };
+    document.head.appendChild(s);
+  });
+  return loading;
+}
+
+export function isConfigured() { return MOCK_AUTH || !!CLIENT_ID; }
+
+export async function renderSignIn(el: HTMLElement, onToken: (idToken: string) => void) {
+  await loadGis();
+  window.google.accounts.id.initialize({
+    client_id: CLIENT_ID,
+    callback: (r: { credential: string }) => onToken(r.credential),
+    auto_select: true,
+    cancel_on_tap_outside: true,
+    use_fedcm_for_prompt: true,
+  });
+  window.google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', locale: 'ko', width: 280 });
+}
+
+export function signOutGoogle() {
+  try { window.google?.accounts.id.disableAutoSelect(); } catch { /* not loaded */ }
+}
+
+/** Asks for calendar.readonly. Resolves with an access token, or rejects if the user declines. */
+export async function requestCalendar(hint?: string): Promise<{ token: string; expiresIn: number }> {
+  if (MOCK_AUTH) return { token: 'mock-calendar-token', expiresIn: 3600 };
+  await loadGis();
+  return new Promise((resolve, reject) => {
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: CALENDAR_SCOPE,
+      hint,
+      callback: (r: { access_token?: string; expires_in?: number; error?: string }) =>
+        r.access_token ? resolve({ token: r.access_token, expiresIn: Number(r.expires_in ?? 3600) }) : reject(new Error(r.error ?? 'denied')),
+      error_callback: (e: { type?: string }) => reject(new Error(e?.type ?? 'denied')),
+    });
+    client.requestAccessToken({ prompt: '' });
+  });
+}
+
+export function revokeCalendar(token: string) {
+  try { window.google?.accounts.oauth2.revoke(token, () => {}); } catch { /* ignore */ }
+}

@@ -1,0 +1,15 @@
+name = "ai-work-manager-api"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+workers_dev = true
+
+# Non-secret configuration. Secrets (NOTION_TOKEN, GOOGLE_CLIENT_ID, ALLOWED_SUBS) are set with
+#   npx wrangler secret put NAME
+[vars]
+ALLOWED_ORIGINS = "https://yulgundeveloper.github.io"
+CALENDAR_IDS = "primary"
+DS_TASKS = "43422e13-d20e-81b6-84cf-000bd69bb06e"
+DS_PROJECTS = "43422e13-d20e-817c-943e-000be27f0ba4"
+DS_JOURNALS = "43422e13-d20e-81b0-94cd-000b0002900a"
+DS_KNOWLEDGE = "43422e13-d20e-8123-8ca7-000be5f882c1"
+DS_DECISIONS = "43422e13-d20e-8179-9139-000b5467263b"
