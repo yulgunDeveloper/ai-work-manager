@@ -34,11 +34,11 @@ export function Today() {
 
       <div className="tiles" role="list">
         {TILES.map(({ key, tone }) => {
-          const n = h?.counts[key];
+          const n = home.error ? undefined : h?.counts[key]; // a failed refresh never shows stale or zero counts
           return (
-            <button key={key} type="button" role="listitem" className={`tile ${n ? 'tile-' + tone : ''}`} disabled={!h}
+            <button key={key} type="button" role="listitem" className={`tile ${n ? 'tile-' + tone : ''}`} disabled={n === undefined}
               onClick={() => go(`tasks?view=${key}`)} aria-label={`${HOME_FILTERS[key]} ${n ?? '알 수 없음'}건, 목록 보기`}>
-              <span className="tile-n">{h ? n : '–'}</span>
+              <span className="tile-n">{n ?? '–'}</span>
               <span className="tile-l">{HOME_FILTERS[key]}</span>
             </button>
           );
