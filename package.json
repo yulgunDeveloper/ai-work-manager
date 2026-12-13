@@ -1,0 +1,28 @@
+{
+  "name": "ai-work-manager",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "worker",
+    "web"
+  ],
+  "scripts": {
+    "dev": "tsx dev/mock-server.ts & VITE_MOCK_AUTH=1 npm -w web run dev",
+    "mock-api": "tsx dev/mock-server.ts",
+    "typecheck": "tsc -p shared && tsc -p worker && tsc -p web --noEmit",
+    "test": "vitest run",
+    "build": "npm -w web run build",
+    "e2e": "playwright test --trace off",
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "verify": "npm run typecheck && npm test && npm run build && npm run check:secrets"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241205.0",
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

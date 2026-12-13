@@ -1,0 +1,37 @@
+name: Deploy web (GitHub Pages)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - name: Require configuration
+        run: |
+          test -n "${{ vars.VITE_API_BASE }}" || { echo "Set repository variable VITE_API_BASE (Worker URL)"; exit 1; }
+          test -n "${{ vars.VITE_GOOGLE_CLIENT_ID }}" || { echo "Set repository variable VITE_GOOGLE_CLIENT_ID"; exit 1; }
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npm run build
+        env:
+          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+      - run: npm run check:secrets
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: web/dist }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deployment.outputs.page_url }}' }
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

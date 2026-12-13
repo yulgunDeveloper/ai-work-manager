@@ -1,0 +1,410 @@
+import {
+  AREAS, CLOSED, RECORD_KINDS, STATUSES, ValidationError, bucketTasks, buildHome, isIsoDate, kstDate, kstRange,
+  parseCreate, parsePatch,
+  type ApiErr, type Area, type HistoryEntry, type HomeFilter, type RecordKind, type Status, type Task, type TaskInput,
+} from '@awm/shared';
+import { AuthError, type Identity, type Verifier } from './auth.ts';
+import { readCalendar } from './calendar.ts';
+import {
+  FIELD_LABEL, displayValue, historyBlock, parseHistory, taskProps, toBody, toProject, toRecord, toTask, blockText,
+} from './mapping.ts';
+import { UpstreamError, type NotionBlock, type NotionClient, type NotionPage, type QueryBody } from './notion.ts';
+import { HISTORY_HEADING, PROJECT, RECORDS, TASK } from './schema.ts';
+
+export interface DataSources { tasks: string; projects: string; journal: string; knowledge: string; decision: string }
+export interface Deps {
+  notion: NotionClient;
+  verify: Verifier;
+  ds: DataSources;
+  origins: string[];
+  calendars: string[];
+  now?: () => number;
+  fetcher?: typeof fetch;
+  /** Upper bound of Notion pages read for one aggregate; beyond it the answer is marked partial. */
+  maxPages?: number;
+}
+
+class HttpError extends Error {
+  constructor(public status: number, public code: string, message: string, public retryable = false, public extra?: unknown) { super(message); }
+}
+
+const norm = (id: string) => id.replace(/-/g, '').toLowerCase();
+const ID_RE = /^[0-9a-f]{32}$|^[0-9a-f-]{36}$/i;
+
+export function createApp(deps: Deps) {
+  const now = () => deps.now?.() ?? Date.now();
+  const maxPages = deps.maxPages ?? 10;
+  type Out = { data: unknown; partial?: boolean; nextCursor?: string | null; warning?: string };
+  const inflight = new Map<string, Promise<Out>>();
+
+  // ---------- helpers ----------
+  async function queryAll(ds: string, body: QueryBody): Promise<{ pages: NotionPage[]; complete: boolean }> {
+    const pages: NotionPage[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < maxPages; i++) {
+      const r = await deps.notion.query(ds, { ...body, page_size: 100, start_cursor: cursor });
+      pages.push(...r.results);
+      if (!r.has_more || !r.next_cursor) return { pages, complete: true };
+      cursor = r.next_cursor;
+    }
+    return { pages, complete: false };
+  }
+
+  async function allBlocks(id: string, limitPages = 3): Promise<{ blocks: NotionBlock[]; complete: boolean }> {
+    const blocks: NotionBlock[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < limitPages; i++) {
+      const r = await deps.notion.listBlocks(id, cursor);
+      blocks.push(...r.results);
+      if (!r.has_more || !r.next_cursor) return { blocks, complete: true };
+      cursor = r.next_cursor;
+    }
+    return { blocks, complete: false };
+  }
+
+  async function pageIn(id: string, ...allowed: string[]): Promise<NotionPage> {
+    if (!ID_RE.test(id)) throw new HttpError(404, 'NOT_FOUND', '항목을 찾을 수 없습니다.');
+    let page: NotionPage;
+    try { page = await deps.notion.getPage(id); } catch (e) {
+      if (e instanceof UpstreamError && (e.status === 404 || e.status === 400)) throw new HttpError(404, 'NOT_FOUND', '항목을 찾을 수 없습니다.');
+      throw e;
+    }
+    // Server-side access control: only the configured data sources are reachable through this API.
+    const parent = page.parent?.data_source_id ? norm(page.parent.data_source_id) : '';
+    if (!allowed.map(norm).includes(parent) || page.in_trash || page.archived)
+      throw new HttpError(404, 'NOT_FOUND', '항목을 찾을 수 없습니다.');
+    return page;
+  }
+
+  const areaFilter = (prop: string, area: Area | null) => (area ? [{ property: prop, select: { equals: area } }] : []);
+  const and = (filters: any[]) => (filters.length === 0 ? undefined : filters.length === 1 ? filters[0] : { and: filters });
+  const openFilter = (area: Area | null) =>
+    and([...CLOSED.map((s) => ({ property: TASK.status, status: { does_not_equal: s } })), ...areaFilter(TASK.area, area)]);
+
+  function parseArea(v: string | null | undefined): Area | null {
+    if (!v) return null;
+    if (!AREAS.includes(v as Area)) throw new HttpError(400, 'BAD_REQUEST', '영역 값이 올바르지 않습니다.');
+    return v as Area;
+  }
+
+  async function openTasks(area: Area | null, today: string) {
+    const r = await queryAll(deps.ds.tasks, { filter: openFilter(area) });
+    return { tasks: r.pages.map((p) => toTask(p, today)), complete: r.complete };
+  }
+
+  // ---------- handlers ----------
+  async function home(url: URL) {
+    const area = parseArea(url.searchParams.get('area'));
+    const today = kstDate(now());
+    const [tasks, projects, journals] = await Promise.allSettled([
+      openTasks(area, today),
+      queryAll(deps.ds.projects, { filter: and(areaFilter(PROJECT.area, area)) }),
+      deps.notion.query(deps.ds.journal, {
+        filter: and(areaFilter(RECORDS.journal.area, area)), sorts: [{ property: RECORDS.journal.date, direction: 'descending' }], page_size: 5,
+      }),
+    ]);
+    if (tasks.status === 'rejected') throw tasks.reason; // core data: fail loudly, never show zeros
+    const data = buildHome(
+      tasks.value.tasks,
+      projects.status === 'fulfilled' ? projects.value.pages.map(toProject) : [],
+      journals.status === 'fulfilled' ? journals.value.results.map((p) => toRecord(p, 'journal')) : [],
+      today,
+    );
+    if (projects.status === 'rejected') data.failed.push('projects');
+    if (journals.status === 'rejected') data.failed.push('journals');
+    const partial = !tasks.value.complete || data.failed.length > 0 || (projects.status === 'fulfilled' && !projects.value.complete);
+    return { data, partial };
+  }
+
+  async function listTasks(url: URL) {
+    const q = url.searchParams;
+    const area = parseArea(q.get('area'));
+    const today = kstDate(now());
+    const view = q.get('view') as HomeFilter | null;
+    if (view) {
+      if (!['urgent', 'dueToday', 'waiting', 'overdue'].includes(view)) throw new HttpError(400, 'BAD_REQUEST', '보기 값이 올바르지 않습니다.');
+      const r = await openTasks(area, today);
+      return { data: bucketTasks(r.tasks, today)[view], partial: !r.complete };
+    }
+    const status = q.get('status');
+    if (status && !STATUSES.includes(status as Status)) throw new HttpError(400, 'BAD_REQUEST', '상태 값이 올바르지 않습니다.');
+    const project = q.get('project');
+    if (project && !ID_RE.test(project)) throw new HttpError(400, 'BAD_REQUEST', '프로젝트 값이 올바르지 않습니다.');
+    const filters: any[] = [...areaFilter(TASK.area, area)];
+    if (status) filters.push({ property: TASK.status, status: { equals: status } });
+    else if (!project) filters.push(...CLOSED.map((s) => ({ property: TASK.status, status: { does_not_equal: s } })));
+    if (project) filters.push({ property: TASK.project, relation: { contains: project } });
+    const sorts: QueryBody['sorts'] = status === 'DONE' || status === 'CANCELLED'
+      ? [{ property: TASK.edited, direction: 'descending' }]
+      : [{ property: TASK.priority, direction: 'ascending' }, { property: TASK.due, direction: 'ascending' }];
+    const r = await deps.notion.query(deps.ds.tasks, {
+      filter: and(filters), sorts, page_size: 50, start_cursor: q.get('cursor') || undefined,
+    });
+    return { data: r.results.map((p) => toTask(p, today)), nextCursor: r.has_more ? r.next_cursor : null };
+  }
+
+  async function taskDetail(id: string) {
+    const page = await pageIn(id, deps.ds.tasks);
+    const { blocks, complete } = await allBlocks(page.id);
+    return { data: { ...toTask(page, kstDate(now())), history: parseHistory(blocks), historyComplete: complete } };
+  }
+
+  async function findByKey(key: string): Promise<NotionPage[]> {
+    const r = await deps.notion.query(deps.ds.tasks, {
+      filter: { property: TASK.webKey, rich_text: { equals: key } }, sorts: [{ timestamp: 'created_time', direction: 'ascending' } as any], page_size: 10,
+    });
+    return r.results;
+  }
+
+  async function createTask(body: unknown) {
+    const input = parseCreate(body);
+    // Coalesce identical in-flight submissions inside this isolate, then rely on the stored key across isolates.
+    const running = inflight.get(input.key);
+    if (running) return running;
+    const job = (async (): Promise<Out> => {
+      const today = kstDate(now());
+      const existing = await findByKey(input.key);
+      if (existing.length) return { data: { task: toTask(existing[0], today), existing: true } };
+      const { key, ...fields } = input;
+      const created = await deps.notion.createPage(
+        deps.ds.tasks,
+        taskProps({ ...fields, webKey: key, calSync: fields.due ? '대기' : '해당 없음', doneOn: fields.status === 'DONE' ? today : undefined }),
+        taskBodyTemplate({ at: new Date(now()).toISOString(), field: '생성', from: '', to: fields.status ?? 'TODO', reason: '웹에서 등록' }),
+      );
+      const after = await findByKey(input.key);
+      const page = await deps.notion.getPage(created.id);
+      return {
+        data: { task: toTask(page, today), existing: false },
+        ...(after.length > 1 ? { warning: `같은 요청 키의 업무가 ${after.length}건 확인되었습니다. Notion에서 중복을 확인하세요.` } : {}),
+      };
+    })();
+    inflight.set(input.key, job);
+    try { return await job; } finally { inflight.delete(input.key); }
+  }
+
+  async function patchTask(id: string, body: unknown) {
+    const { version, reason, changes } = parsePatch(body);
+    const today = kstDate(now());
+    const page = await pageIn(id, deps.ds.tasks);
+    const current = toTask(page, today);
+    if (current.version !== version) {
+      throw new HttpError(409, 'CONFLICT', '다른 곳에서 먼저 수정되었습니다. 최신 값과 비교해 다시 저장하세요.', false, { latest: current, mine: changes });
+    }
+    const diff: TaskInput = {};
+    for (const [k, v] of Object.entries(changes) as [keyof TaskInput, unknown][]) {
+      const cur = (current as unknown as Record<string, unknown>)[k];
+      if ((cur ?? '') !== (v ?? '')) (diff as Record<string, unknown>)[k] = v;
+    }
+    if (!Object.keys(diff).length) return { data: { task: current, changed: [] } };
+
+    const extra: { doneOn?: string | null; calSync?: string } = {};
+    const history: HistoryEntry[] = [];
+    const at = new Date(now()).toISOString();
+    for (const [k, v] of Object.entries(diff) as [keyof TaskInput, unknown][])
+      history.push({ at, field: FIELD_LABEL[k], from: displayValue(k, (current as any)[k]), to: displayValue(k, v), reason });
+    if (diff.status === 'DONE' && !current.doneOn) extra.doneOn = today;
+    if (diff.status && diff.status !== 'DONE' && current.status === 'DONE') extra.doneOn = null; // 재개
+    if (extra.doneOn !== undefined) history.push({ at, field: TASK.doneOn, from: current.doneOn ?? '', to: extra.doneOn ?? '', reason });
+    if ('due' in diff) {
+      // Web never writes Google Calendar; it flags the task for the ChatGPT "일정 동기화" pass. Deleting events is never automatic.
+      extra.calSync = diff.due || current.calendarId ? '대기' : '해당 없음';
+    }
+
+    await deps.notion.updatePage(page.id, taskProps({ ...diff, ...extra }));
+    await appendHistory(page.id, history);
+    const fresh = toTask(await deps.notion.getPage(page.id), today);
+    const mismatched = (Object.keys(diff) as (keyof TaskInput)[]).filter((k) => ((fresh as any)[k] ?? '') !== ((diff as any)[k] ?? ''));
+    return {
+      data: { task: fresh, changed: Object.keys(diff) },
+      ...(mismatched.length ? { warning: `저장 후 확인 결과 일치하지 않는 항목: ${mismatched.map((k) => FIELD_LABEL[k]).join(', ')}. 동시에 다른 곳에서 수정됐을 수 있습니다. 새로고침 후 확인하세요.` } : {}),
+    };
+  }
+
+  async function appendHistory(pageId: string, entries: HistoryEntry[]) {
+    const { blocks } = await allBlocks(pageId, 1);
+    const heading = blocks.find((b) => b.type.startsWith('heading_') && blockText(b).includes(HISTORY_HEADING));
+    const children = entries.map(historyBlock);
+    if (heading) await deps.notion.appendBlocks(pageId, children, heading.id);
+    else await deps.notion.appendBlocks(pageId, [{ object: 'block', type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: HISTORY_HEADING } }] } }, ...children]);
+  }
+
+  async function listProjects(url: URL) {
+    const area = parseArea(url.searchParams.get('area'));
+    const r = await deps.notion.query(deps.ds.projects, {
+      filter: and(areaFilter(PROJECT.area, area)), page_size: 50, start_cursor: url.searchParams.get('cursor') || undefined,
+    });
+    return { data: r.results.map(toProject), nextCursor: r.has_more ? r.next_cursor : null };
+  }
+
+  async function projectDetail(id: string) {
+    const page = await pageIn(id, deps.ds.projects);
+    const today = kstDate(now());
+    const rel = (prop: string) => ({ filter: { property: prop, relation: { contains: page.id } } });
+    const [tasks, journals, knowledge, decisions] = await Promise.allSettled([
+      queryAll(deps.ds.tasks, rel(TASK.project)),
+      queryAll(deps.ds.journal, rel(RECORDS.journal.project)),
+      queryAll(deps.ds.knowledge, rel(RECORDS.knowledge.project)),
+      queryAll(deps.ds.decision, rel(RECORDS.decision.project)),
+    ]);
+    const failed: string[] = [];
+    const pick = <T,>(r: PromiseSettledResult<{ pages: NotionPage[]; complete: boolean }>, name: string, map: (p: NotionPage) => T): T[] => {
+      if (r.status === 'rejected') { failed.push(name); return []; }
+      if (!r.value.complete) failed.push(name + ':partial');
+      return r.value.pages.map(map);
+    };
+    return {
+      data: {
+        ...toProject(page),
+        tasks: pick(tasks, 'tasks', (p) => toTask(p, today)),
+        journals: pick(journals, 'journals', (p) => toRecord(p, 'journal')),
+        knowledge: pick(knowledge, 'knowledge', (p) => toRecord(p, 'knowledge')),
+        decisions: pick(decisions, 'decisions', (p) => toRecord(p, 'decision')),
+        failed,
+      },
+      partial: failed.length > 0,
+    };
+  }
+
+  async function searchRecords(body: any) {
+    const kind = body?.kind as RecordKind;
+    if (!RECORD_KINDS.includes(kind)) throw new HttpError(400, 'BAD_REQUEST', '기록 종류가 올바르지 않습니다.');
+    const area = parseArea(body.area);
+    const q = typeof body.q === 'string' ? body.q.trim().slice(0, 100) : '';
+    for (const d of [body.from, body.to]) if (d && !isIsoDate(d)) throw new HttpError(400, 'BAD_REQUEST', '기간 형식이 올바르지 않습니다.');
+    const s = RECORDS[kind];
+    const filters: any[] = [...areaFilter(s.area, area)];
+    if (q) filters.push({ or: [{ property: s.title, title: { contains: q } }, { property: s.summary, rich_text: { contains: q } }] });
+    if (body.from) filters.push({ property: s.date, date: { on_or_after: body.from } });
+    if (body.to) filters.push({ property: s.date, date: { on_or_before: body.to } });
+    const r = await deps.notion.query(deps.ds[kind], {
+      filter: and(filters), sorts: [{ property: s.date, direction: 'descending' }], page_size: 20,
+      start_cursor: typeof body.cursor === 'string' && body.cursor ? body.cursor : undefined,
+    });
+    return { data: r.results.map((p) => toRecord(p, kind)), nextCursor: r.has_more ? r.next_cursor : null };
+  }
+
+  async function recordDetail(id: string) {
+    const page = await pageIn(id, deps.ds.journal, deps.ds.knowledge, deps.ds.decision);
+    const parent = norm(page.parent.data_source_id!);
+    const kind = RECORD_KINDS.find((k) => norm(deps.ds[k]) === parent)!;
+    const { blocks, complete } = await allBlocks(page.id, 2);
+    return { data: { ...toRecord(page, kind, true), blocks: toBody(blocks), bodyComplete: complete } };
+  }
+
+  async function calendar(url: URL, req: Request, who: Identity) {
+    const token = req.headers.get('X-Calendar-Token');
+    if (!token) throw new HttpError(424, 'CALENDAR_NOT_CONNECTED', '캘린더 읽기 권한이 연결되지 않았습니다.');
+    const from = url.searchParams.get('from') || kstDate(now());
+    const to = url.searchParams.get('to') || from;
+    if (!isIsoDate(from) || !isIsoDate(to) || to < from) throw new HttpError(400, 'BAD_REQUEST', '기간 형식이 올바르지 않습니다.');
+    try {
+      const events = await readCalendar({
+        accessToken: token, sub: who.sub, calendars: deps.calendars,
+        from: kstRange(from).from, to: kstRange(to).to, fetcher: deps.fetcher,
+      });
+      return { data: events };
+    } catch (e) {
+      if (e instanceof UpstreamError && (e.status === 401 || e.status === 403))
+        throw new HttpError(424, 'CALENDAR_AUTH', '캘린더 권한이 만료되었거나 거부되었습니다. 다시 연결하세요.');
+      if (e instanceof UpstreamError) throw new HttpError(502, 'CALENDAR_UNAVAILABLE', '캘린더를 불러오지 못했습니다.', true);
+      throw e;
+    }
+  }
+
+  // ---------- transport ----------
+  function cors(req: Request): Record<string, string> {
+    const origin = req.headers.get('Origin');
+    if (!origin || !deps.origins.includes(origin)) return {};
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Calendar-Token',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+      'Access-Control-Max-Age': '600',
+      Vary: 'Origin',
+    };
+  }
+  const baseHeaders = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  };
+
+  return async function handle(req: Request): Promise<Response> {
+    const requestId = crypto.randomUUID();
+    const url = new URL(req.url);
+    const headers = { ...baseHeaders, ...cors(req) };
+    const send = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+
+    try {
+      // Requests from a browser origin we don't know are refused outright (CORS is not the only guard).
+      const origin = req.headers.get('Origin');
+      if (origin && !deps.origins.includes(origin)) throw new HttpError(403, 'FORBIDDEN_ORIGIN', '허용되지 않은 출처입니다.');
+      if (!url.pathname.startsWith('/api/')) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
+
+      const auth = req.headers.get('Authorization') ?? '';
+      if (!auth.startsWith('Bearer ')) throw new AuthError(401, '로그인이 필요합니다.');
+      const who = await deps.verify(auth.slice(7));
+
+      let body: unknown;
+      if (req.method === 'POST' || req.method === 'PATCH') {
+        const raw = await req.text();
+        if (raw.length > 20_000) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
+        try { body = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'BAD_REQUEST', 'JSON 형식이 아닙니다.'); }
+      }
+
+      const path = url.pathname.slice(5).split('/').filter(Boolean);
+      const route = `${req.method} ${path[0] ?? ''}${path.length > 1 ? '/:id' : ''}`;
+      let out: Out;
+      switch (route) {
+        case 'GET me': out = { data: { allowed: true, name: who.name, areas: AREAS, calendarIds: deps.calendars.length } }; break;
+        case 'GET home': out = await home(url); break;
+        case 'GET tasks': out = await listTasks(url); break;
+        case 'GET tasks/:id': out = await taskDetail(path[1]); break;
+        case 'POST tasks': out = await createTask(body); break;
+        case 'PATCH tasks/:id': out = await patchTask(path[1], body); break;
+        case 'GET projects': out = await listProjects(url); break;
+        case 'GET projects/:id': out = await projectDetail(path[1]); break;
+        case 'POST records/:id': if (path[1] !== 'search' || path.length > 2) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
+          out = await searchRecords(body); break;
+        case 'GET records/:id': out = await recordDetail(path[1]); break;
+        case 'GET calendar': out = await calendar(url, req, who); break;
+        default: throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
+      }
+      return send(route === 'POST tasks' && !(out.data as any).existing ? 201 : 200, {
+        data: out.data, fetchedAt: new Date(now()).toISOString(), nextCursor: out.nextCursor ?? null, partial: !!out.partial,
+        ...(out.warning ? { warning: out.warning } : {}),
+      });
+    } catch (e) {
+      const err = toHttp(e);
+      // Log only metadata: never request bodies, tokens or upstream payloads.
+      console.log(JSON.stringify({ requestId, status: err.status, code: err.code, path: url.pathname }));
+      const payload: ApiErr & { detail?: unknown } = { code: err.code, message: err.message, requestId, retryable: err.retryable };
+      if (err.extra) payload.detail = err.extra;
+      const h = err.status === 429 ? { ...headers, 'Retry-After': String((e as UpstreamError).retryAfter ?? 5) } : headers;
+      return new Response(JSON.stringify(payload), { status: err.status, headers: h });
+    }
+  };
+}
+
+function toHttp(e: unknown): HttpError {
+  if (e instanceof HttpError) return e;
+  if (e instanceof AuthError) return new HttpError(e.status, e.status === 401 ? 'UNAUTHENTICATED' : 'FORBIDDEN', e.message);
+  if (e instanceof ValidationError) return new HttpError(400, 'BAD_REQUEST', e.message);
+  if (e instanceof UpstreamError) {
+    if (e.status === 429) return new HttpError(429, 'RATE_LIMITED', 'Notion 요청 한도에 도달했습니다. 잠시 후 다시 시도하세요.', true);
+    if (e.status === 401 || e.status === 403) return new HttpError(502, 'NOTION_ACCESS', 'Notion 연결 권한을 확인하세요.', false);
+    if (e.status === 404) return new HttpError(404, 'NOT_FOUND', '항목을 찾을 수 없습니다.');
+    if (e.status === 409) return new HttpError(503, 'NOTION_CONFLICT', 'Notion에서 동시 저장 충돌이 났습니다. 다시 시도하세요.', true);
+    return new HttpError(502, 'UPSTREAM', 'Notion 응답을 받지 못했습니다.', true);
+  }
+  return new HttpError(500, 'INTERNAL', '처리 중 오류가 발생했습니다.', true);
+}
+
+/** Body for a task created from the web, in the order the spec defines for task pages. */
+function taskBodyTemplate(first: HistoryEntry) {
+  const h = (t: string) => ({ object: 'block', type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: t } }] } });
+  const sections = ['목적', '요청 내용', '완료 기준', '세부 체크리스트', '진행 상황', '관련 자료', '문제점·대기 사유'];
+  return [...sections.map(h), h(HISTORY_HEADING), historyBlock(first), h('최종 결과'), h('근거')];
+}
