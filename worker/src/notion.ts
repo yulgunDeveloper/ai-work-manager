@@ -39,7 +39,8 @@ export class HttpNotion implements NotionClient {
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
     // One quiet retry for 429/5xx keeps transient blips invisible; anything beyond is reported to the UI.
     for (let attempt = 0; ; attempt++) {
-      const res = await this.fetcher('https://api.notion.com/v1' + path, {
+      const fetcher = this.fetcher;
+      const res = await fetcher('https://api.notion.com/v1' + path, {
         method,
         headers: { Authorization: `Bearer ${this.token}`, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
