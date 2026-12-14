@@ -7,11 +7,9 @@ import { Empty, ErrorNote, Skeleton, SourceLink } from '../ui.tsx';
 import { IconBack, IconSearch } from '../icons.tsx';
 
 const emphasis = [
-  ['C62828', /⚠️?|오류|문제점|위험|주의사항|금지|장애|실패|지연|확인 필요|청취 불가|미결 사항|보안 위반/g],
-  ['C2410C', /☐|담당자?|업무 지시|후속 조치|마감일?|기한|제출|전달 예정|다음 주|이번 주|오늘|내일|[가-힣]{2,4} (?:부장|실장|팀장|과장|차장|대리|사원|책임|선임)님?|(?:\d{4}[-./])?\d{1,2}[-./]\d{1,2}(?:\([월화수목금토일]\))?|\d{1,2}월\s*\d{1,2}일|\d{1,2}:\d{2}/g],
-  ['C2185B', /❗|📌|중요\s*사항|핵심\s*(?:요약|내용|기능|요구사항)|주요\s*(?:결정|논의)|결정\s*사항|확정|시연|출원|최종 보고서|필수/g],
-  ['15803D', /\b[A-Z][A-Z0-9]{1,15}\b|프로토타입|구조화|모델|데이터베이스|전력시장 운영규칙|내부망|응답 시간|변수|알고리즘|인공지능/g],
-  ['1565C0', /전력\s*AI|[가-힣A-Za-z0-9]+(?:시스템|프로젝트|공사|거래소)|한전|Notion|Google Calendar|Cloudflare|GitHub|Linear|엑셀|ChatGPT/g],
+  ['000000', /(?:\d{4}[-./년]\s*)?\d{1,2}[-./월]\s*\d{1,2}일?|\d{1,2}:\d{2}(?::\d{2})?|(?:오전|오후)?\s*\d{1,2}시(?:\s*\d{1,2}분)?/g],
+  ['1565C0', /(?:화자|발언자|참석자|Speaker)\s*(?:\d+|[A-Z])|(?:^|[\s【\[])[가-힣]{2,4}\s*(?:부장|팀장|실장|과장|차장|대리|책임|선임)님?(?=\s*[:：\]】]|\t)|^(?!일시|기한|결정|회의|안건|담당|장소|시간|일정|주제|요약|내용|참석|중요)[가-힣]{2,4}(?=\s*[:：](?:\s|$))/gm],
+  ['C2185B', /(?:❗|⚠️?|☐|📌)[ \t]*[^·\n。!?]{1,38}|(?:결정 사항|결정사항|핵심 결정|최종 결정|반드시|조치 필요|후속 조치|확정 사항|중요 사항)/g],
 ] as const;
 function segments(value:string) {
   const marks:string[] = [];
@@ -29,8 +27,8 @@ function segments(value:string) {
   return parts;
 }
 function highlight(value:string,enabled:boolean) {
-  return enabled ? segments(value).map(({text,color},i)=>color?
-    <strong key={i} style={{color:'#'+color,fontWeight:700}}>{text}</strong>:text) : value;
+  return enabled ? segments(value).map(({text,color},i)=>color==='000000'? <span key={i} style={{color:'light-dark(black, white)',colorScheme:'light dark',fontWeight:400}}>{text}</span> : color?
+    <strong key={i} style={{color:color==='1565C0'?'light-dark(#1565C0, #91caff)':'light-dark(#C2185B, #ff94bf)',colorScheme:'light dark',fontWeight:700}}>{text}</strong>:text) : value;
 }
 
 interface Filters { q: string; from: string; to: string }
@@ -86,7 +84,7 @@ export function Records({ route }: { route: Route }) {
             <button key={r.id} type="button" className={`row${r.id === id ? ' active' : ''}`} onClick={() => go(`${base}/${r.id}`)}>
               <div className="row-top"><span className="row-title">{highlight(r.title,meetings)}</span>{r.badge && <span className="meta">{r.badge}</span>}</div>
               {r.summary && <div className="row-sub clamp">{highlight(r.summary,meetings)}</div>}
-              <div className="row-meta">{r.date && <span className="meta">{r.date}</span>}{!area && r.area && <span className="meta">{r.area}</span>}</div>
+              <div className="row-meta">{r.date && <span className="meta">{highlight(r.date,meetings)}</span>}{!area && r.area && <span className="meta">{r.area}</span>}</div>
             </button>
           ))}</div>
         ) : st.loading ? <Skeleton rows={4} /> : !st.error && <Empty>{st.cursor ? '이 페이지에 결과가 없습니다. 더 보기로 이전 기록을 확인하세요.' : '조건에 맞는 기록이 없습니다.'}</Empty>}
@@ -111,7 +109,7 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
     setFailed(false);
     try {
       const { Document, Packer, Paragraph, TextRun, HeadingLevel } = await import('docx');
-      const runs = (v:string) => segments(v).map(({text,color})=>new TextRun({text,color,bold:!!color}));
+      const runs = (v:string) => segments(v).map(({text,color})=>new TextRun({text,color,bold:!!color && color!=='000000'}));
       const children = [
         new Paragraph({ children: runs(r.title), heading: HeadingLevel.TITLE }),
         new Paragraph({children:runs([r.date, r.area].filter(Boolean).join(' · '))}),
@@ -140,7 +138,7 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
       {!r ? q.loading && <Skeleton rows={6} /> : (
         <>
           <div className="detail-title">
-            <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{r.date}</span>}</div>
+            <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{highlight(r.date,meeting)}</span>}</div>
             <h2>{highlight(r.title,meeting)}</h2>
             {meeting && <button className="btn" disabled={saving} onClick={download}>{saving ? '저장 중…' : '화면 내용 Word 저장'}</button>}
             {meeting && <p className="hint">화면 저장본은 요약과 본문을 사용합니다. 최종 회의록과 녹취록은 노션 원본·첨부에서 받으세요.</p>}
