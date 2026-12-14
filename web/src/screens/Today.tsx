@@ -9,7 +9,7 @@ const TILES: { key: HomeFilter; tone: string }[] = [
 ];
 
 export function Today() {
-  const { area, name } = useApp();
+  const { area } = useApp();
   const home = useApi<HomeData>(`home${area ? `?area=${encodeURIComponent(area)}` : ''}`);
   const h = home.data;
   const today = kstDate();
@@ -25,7 +25,7 @@ export function Today() {
     <div className="page">
       <header className="hero">
         <p className="eyebrow">{formatKoreanDate(today)}{area ? ` · ${area}` : ''}</p>
-        <h1>{name ? `${name}님, ` : ''}오늘 할 일</h1>
+        <h1>유림님, 오늘 할 일</h1>
         <p className="hero-sub">{home.fetchedAt ? `${timeOf(home.fetchedAt)} 기준 Notion 데이터` : home.loading ? '불러오는 중…' : '아직 불러오지 못했습니다'}</p>
       </header>
 
