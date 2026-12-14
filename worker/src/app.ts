@@ -318,7 +318,7 @@ export function createApp(deps: Deps) {
     return {
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Calendar-Token',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
       'Access-Control-Max-Age': '600',
       Vary: 'Origin',
     };
@@ -348,7 +348,7 @@ export function createApp(deps: Deps) {
       const who = await deps.verify(auth.slice(7));
 
       let body: unknown;
-      if (req.method === 'POST' || req.method === 'PATCH') {
+      if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
         const raw = await req.text();
         if (raw.length > 20_000) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
         try { body = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'BAD_REQUEST', 'JSON 형식이 아닙니다.'); }
@@ -363,6 +363,18 @@ export function createApp(deps: Deps) {
         case 'GET tasks': out = await listTasks(url); break;
         case 'GET tasks/:id': out = await taskDetail(path[1]); break;
         case 'POST tasks': out = await createTask(body); break;
+        case 'DELETE tasks/:id': {
+          if (path.length !== 2 || !body || typeof body !== 'object' || !('version' in body) || typeof body.version !== 'string')
+            throw new HttpError(400, 'BAD_REQUEST', '업무 정보를 다시 확인하세요.');
+          const page = await pageIn(path[1], deps.ds.tasks);
+          if (toTask(page, kstDate(now())).version !== body.version)
+            throw new HttpError(409, 'CONFLICT', '업무가 변경되어 삭제하지 않았습니다. 최신 내용을 확인하세요.');
+          const result = await deps.notion.trashPage(page.id);
+          if (!result.in_trash && !result.archived)
+            throw new HttpError(502, 'UPSTREAM', '휴지통 이동을 확인하지 못했습니다.');
+          out = { data: { id: page.id } };
+          break;
+        }
         case 'PATCH tasks/:id': out = await patchTask(path[1], body); break;
         case 'GET projects': out = await listProjects(url); break;
         case 'GET projects/:id': out = await projectDetail(path[1]); break;

@@ -22,6 +22,7 @@ export interface NotionClient {
   query(dataSourceId: string, body: QueryBody): Promise<NotionList<NotionPage>>;
   getPage(id: string): Promise<NotionPage>;
   createPage(dataSourceId: string, properties: Record<string, any>, children?: any[]): Promise<NotionPage>;
+  trashPage(id: string): Promise<NotionPage>;
   updatePage(id: string, properties: Record<string, any>): Promise<NotionPage>;
   listBlocks(id: string, cursor?: string): Promise<NotionList<NotionBlock>>;
   appendBlocks(id: string, children: any[], after?: string): Promise<void>;
@@ -63,6 +64,7 @@ export class HttpNotion implements NotionClient {
   createPage(ds: string, properties: Record<string, any>, children?: any[]) {
     return this.call<NotionPage>('POST', '/pages', { parent: { type: 'data_source_id', data_source_id: ds }, properties, children });
   }
+  trashPage(id: string) { return this.call<NotionPage>('PATCH', '/pages/' + id, { in_trash: true }); }
   updatePage(id: string, properties: Record<string, any>) { return this.call<NotionPage>('PATCH', `/pages/${id}`, { properties }); }
   listBlocks(id: string, cursor?: string) {
     return this.call<NotionList<NotionBlock>>('GET', `/blocks/${id}/children?page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`);
