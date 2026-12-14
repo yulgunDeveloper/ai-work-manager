@@ -2,6 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import type { Area } from '@awm/shared';
 import { api, ApiError, getSession, setSession } from './api.ts';
 import { requestCalendar, revokeCalendar, signOutGoogle } from './google.ts';
+import { clearCalendar, clearLogin, loadCalendar, saveCalendar } from './persist.ts';
+
+/** Fired when the Google ID token was silently renewed. */
+export const TOKEN_REFRESHED = 'awm:token-refreshed';
 
 type CalState = 'off' | 'connecting' | 'on' | 'denied';
 interface Ctx {
@@ -42,30 +46,73 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
     return () => clearTimeout(t);
   }, [toastMsg]);
 
+  // 로그인 토큰이 조용히 갱신되면 화면 데이터를 다시 불러온다.
+  useEffect(() => {
+    window.addEventListener(TOKEN_REFRESHED, refresh);
+    return () => window.removeEventListener(TOKEN_REFRESHED, refresh);
+  }, [refresh]);
+
+  // 캘린더 토큰(1시간)을 저장해 두고, 만료되면 다음 클릭 때 자동으로 다시 연결한다(이미 허용한 권한이라 바로 닫힘).
+  const calTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const autoReconnect = useRef<(() => void) | null>(null);
+  const applyCalendarToken = useCallback((token: string, expiresAt: number) => {
+    const s = getSession();
+    if (s) s.calendarToken = token;
+    clearTimeout(calTimer.current);
+    calTimer.current = setTimeout(() => {
+      const cur = getSession();
+      if (cur?.calendarToken === token) { cur.calendarToken = null; setCalendar('off'); armAutoReconnect.current(); }
+    }, Math.max(expiresAt - Date.now() - 60_000, 0));
+    setCalendar('on');
+  }, []);
+
   const connectCalendar = useCallback(async () => {
     setCalendar('connecting');
     try {
       const { token, expiresIn } = await requestCalendar();
-      const s = getSession();
-      if (s) s.calendarToken = token;
-      setTimeout(() => { const cur = getSession(); if (cur?.calendarToken === token) { cur.calendarToken = null; setCalendar('off'); } }, (expiresIn - 60) * 1000);
-      setCalendar('on');
+      const expiresAt = Date.now() + expiresIn * 1000;
+      saveCalendar(token, expiresAt, true);
+      applyCalendarToken(token, expiresAt);
       refresh();
     } catch {
       setCalendar('denied');
     }
-  }, [refresh]);
+  }, [refresh, applyCalendarToken]);
+
+  const armAutoReconnect = useRef(() => {});
+  armAutoReconnect.current = () => {
+    if (autoReconnect.current) return;
+    const once = () => { disarm(); connectCalendar(); };
+    const disarm = () => { document.removeEventListener('pointerdown', once, true); autoReconnect.current = null; };
+    document.addEventListener('pointerdown', once, true);
+    autoReconnect.current = disarm;
+  };
+
+  // 다시 열었을 때 저장된 캘린더 연결 복원.
+  useEffect(() => {
+    const stored = loadCalendar();
+    if (!stored?.wanted) return;
+    if (stored.token && stored.expiresAt - Date.now() > 60_000) applyCalendarToken(stored.token, stored.expiresAt);
+    else armAutoReconnect.current();
+    return () => { clearTimeout(calTimer.current); autoReconnect.current?.(); };
+  }, [applyCalendarToken]);
 
   const disconnectCalendar = useCallback(() => {
     const s = getSession();
     if (s?.calendarToken) revokeCalendar(s.calendarToken);
     if (s) s.calendarToken = null;
+    clearTimeout(calTimer.current);
+    autoReconnect.current?.();
+    clearCalendar();
     setCalendar('off');
   }, []);
 
   const logout = useCallback(() => {
     const s = getSession();
     if (s?.calendarToken) revokeCalendar(s.calendarToken);
+    clearTimeout(calTimer.current);
+    autoReconnect.current?.();
+    clearLogin();
     signOutGoogle();
     setSession(null);
     history.replaceState(null, '', location.pathname + location.search); // drop deep link so "back" shows nothing

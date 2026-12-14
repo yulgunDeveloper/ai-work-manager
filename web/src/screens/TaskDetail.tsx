@@ -187,7 +187,10 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
   const reopening = (task.status === 'DONE' || task.status === 'CANCELLED') && v.status !== task.status;
   const completing = v.status === 'DONE' && task.status !== 'DONE';
   const reasonLabel = completing ? '완료 근거' : reopening ? '재개 사유' : '변경 사유';
-  const submit = (e: FormEvent) => { e.preventDefault(); const c = changes(); if (Object.keys(c).length && reason.trim()) s.save(c, reason.trim()); };
+  // 변경·재개 사유는 선택 입력: 비우면 이력에 '사유 미입력'으로 남긴다. 완료 근거만 필수.
+  const reasonRequired = completing;
+  const finalReason = () => reason.trim() || '사유 미입력';
+  const submit = (e: FormEvent) => { e.preventDefault(); const c = changes(); if (Object.keys(c).length && (!reasonRequired || reason.trim())) s.save(c, finalReason()); };
   const dirty = Object.keys(changes()).length > 0;
 
   return (
@@ -204,14 +207,14 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
       {TEXTS.map((k) => <label key={k} className="field">{LABEL[k]}<input value={v[k]} onChange={set(k)} maxLength={500} /></label>)}
       <label className="field check"><input type="checkbox" checked={!!v.important} onChange={set('important')} />중요 표시</label>
       {v.due !== (task.due ?? '') && <p className="hint">마감일이 바뀌면 ‘캘린더 반영 대기’가 됩니다. 기존 일정은 자동으로 지우지 않습니다.</p>}
-      <label className="field">{reasonLabel} <em>필수</em>
-        <textarea required maxLength={500} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <label className="field">{reasonLabel} {reasonRequired ? <em>필수</em> : <span className="hint">(선택)</span>}
+        <textarea required={reasonRequired} maxLength={500} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       {s.err && <p className="form-error" role="alert">{s.err}</p>}
-      {s.conflict && <ConflictBox c={s.conflict} busy={s.busy} onKeepLatest={() => { s.setConflict(null); onDone(); }} onOverwrite={() => s.save(s.conflict!.mine, reason, s.conflict!.latest.version)} />}
+      {s.conflict && <ConflictBox c={s.conflict} busy={s.busy} onKeepLatest={() => { s.setConflict(null); onDone(); }} onOverwrite={() => s.save(s.conflict!.mine, finalReason(), s.conflict!.latest.version)} />}
       <div className="panel-foot">
         <button type="button" className="btn" onClick={onCancel}>취소</button>
-        <button type="submit" className="btn btn-primary" disabled={s.busy || !dirty || !reason.trim()}>{s.busy ? '저장 중…' : '저장'}</button>
+        <button type="submit" className="btn btn-primary" disabled={s.busy || !dirty || (reasonRequired && !reason.trim())}>{s.busy ? '저장 중…' : '저장'}</button>
       </div>
     </form>
   );
