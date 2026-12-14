@@ -17,6 +17,22 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
   const q = useApi<TD>(`tasks/${id}`);
   const [mode, setMode] = useState<'view' | 'edit' | 'done'>('view');
   const t = q.data;
+  const { refresh, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  async function remove() {
+    if (!t || busy || !confirm('“' + t.title + '” 업무를 삭제할까요?\nNotion 휴지통으로 이동합니다. 기존 캘린더 일정은 유지됩니다.')) return;
+    const hash = location.hash;
+    setBusy(true);
+    try {
+      await api('tasks/' + t.id, { method: 'DELETE', body: { version: t.version } });
+      refresh();
+      toast('업무를 Notion 휴지통으로 옮겼습니다.');
+      if (location.hash === hash) onClose();
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : '삭제 결과를 확인할 수 없습니다.', 'warn');
+      q.reload();
+    } finally { setBusy(false); }
+  }
 
   return (
     <article className="panel" aria-labelledby="task-title">
@@ -36,8 +52,9 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
           {mode === 'view' && (
             <>
               <div className="actions">
-                {t.status !== 'DONE' && t.status !== 'CANCELLED' && <button type="button" className="btn btn-primary" onClick={() => setMode('done')}><IconCheck size={18} />완료 처리</button>}
-                <button type="button" className="btn" onClick={() => setMode('edit')}>{t.status === 'DONE' || t.status === 'CANCELLED' ? '재개 · 수정' : '수정'}</button>
+                {t.status !== 'DONE' && t.status !== 'CANCELLED' && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => setMode('done')}><IconCheck size={18} />완료 처리</button>}
+                <button type="button" className="btn" disabled={busy} onClick={() => setMode('edit')}>{t.status === 'DONE' || t.status === 'CANCELLED' ? '재개 · 수정' : '수정'}</button>
+                <button type="button" className="btn" style={{ color: '#b42318', borderColor: '#efb4af' }} disabled={busy} onClick={remove}>{busy ? '삭제 중…' : '삭제'}</button>
               </div>
               <dl className="facts">
                 <Fact k="다음 행동" v={t.nextAction} wide />
