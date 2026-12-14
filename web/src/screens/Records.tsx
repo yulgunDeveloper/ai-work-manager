@@ -6,6 +6,33 @@ import { useApi, useApp } from '../state.tsx';
 import { Empty, ErrorNote, Skeleton, SourceLink } from '../ui.tsx';
 import { IconBack, IconSearch } from '../icons.tsx';
 
+const emphasis = [
+  ['C62828', /⚠️?|오류|문제점|위험|주의사항|금지|장애|실패|지연|확인 필요|청취 불가|미결 사항|보안 위반/g],
+  ['C2410C', /☐|담당자?|업무 지시|후속 조치|마감일?|기한|제출|전달 예정|다음 주|이번 주|오늘|내일|[가-힣]{2,4} (?:부장|실장|팀장|과장|차장|대리|사원|책임|선임)님?|(?:\d{4}[-./])?\d{1,2}[-./]\d{1,2}(?:\([월화수목금토일]\))?|\d{1,2}월\s*\d{1,2}일|\d{1,2}:\d{2}/g],
+  ['C2185B', /❗|📌|중요\s*사항|핵심\s*(?:요약|내용|기능|요구사항)|주요\s*(?:결정|논의)|결정\s*사항|확정|시연|출원|최종 보고서|필수/g],
+  ['15803D', /\b[A-Z][A-Z0-9]{1,15}\b|프로토타입|구조화|모델|데이터베이스|전력시장 운영규칙|내부망|응답 시간|변수|알고리즘|인공지능/g],
+  ['1565C0', /전력\s*AI|[가-힣A-Za-z0-9]+(?:시스템|프로젝트|공사|거래소)|한전|Notion|Google Calendar|Cloudflare|GitHub|Linear|엑셀|ChatGPT/g],
+] as const;
+function segments(value:string) {
+  const marks:string[] = [];
+  for(const [color,pattern] of emphasis) {
+    for(const match of value.matchAll(pattern)) {
+      const start=match.index!;
+      for(let i=start;i<start+match[0].length;i++) marks[i] ??= color;
+    }
+  }
+  const parts:{text:string;color?:string}[]=[];
+  for(let i=0,j=0;i<value.length;i=j){
+    j=i+1;while(j<value.length && marks[j]===marks[i]) j++;
+    parts.push({text:value.slice(i,j),color:marks[i]});
+  }
+  return parts;
+}
+function highlight(value:string,enabled:boolean) {
+  return enabled ? segments(value).map(({text,color},i)=>color?
+    <strong key={i} style={{color:'#'+color,fontWeight:700}}>{text}</strong>:text) : value;
+}
+
 interface Filters { q: string; from: string; to: string }
 
 export function Records({ route }: { route: Route }) {
@@ -57,8 +84,8 @@ export function Records({ route }: { route: Route }) {
         {st.items.length ? (
           <div className="list">{st.items.map((r) => (
             <button key={r.id} type="button" className={`row${r.id === id ? ' active' : ''}`} onClick={() => go(`${base}/${r.id}`)}>
-              <div className="row-top"><span className="row-title">{r.title}</span>{r.badge && <span className="meta">{r.badge}</span>}</div>
-              {r.summary && <div className="row-sub clamp">{r.summary}</div>}
+              <div className="row-top"><span className="row-title">{highlight(r.title,meetings)}</span>{r.badge && <span className="meta">{r.badge}</span>}</div>
+              {r.summary && <div className="row-sub clamp">{highlight(r.summary,meetings)}</div>}
               <div className="row-meta">{r.date && <span className="meta">{r.date}</span>}{!area && r.area && <span className="meta">{r.area}</span>}</div>
             </button>
           ))}</div>
@@ -83,13 +110,14 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
     setSaving(true);
     setFailed(false);
     try {
-      const { Document, Packer, Paragraph, HeadingLevel } = await import('docx');
+      const { Document, Packer, Paragraph, TextRun, HeadingLevel } = await import('docx');
+      const runs = (v:string) => segments(v).map(({text,color})=>new TextRun({text,color,bold:!!color}));
       const children = [
-        new Paragraph({ text: r.title, heading: HeadingLevel.TITLE }),
-        new Paragraph([r.date, r.area].filter(Boolean).join(' · ')),
-        ...Object.entries(r.fields).map(([k,v]) => new Paragraph(k + ' · ' + v)),
+        new Paragraph({ children: runs(r.title), heading: HeadingLevel.TITLE }),
+        new Paragraph({children:runs([r.date, r.area].filter(Boolean).join(' · '))}),
+        ...Object.entries(r.fields).map(([k,v]) => new Paragraph({children:runs(k + ' · ' + v)})),
         ...r.blocks.flatMap(b => b.text.split('\n').map(text => new Paragraph({
-          text: (b.type === 'todo' ? (b.checked ? '☑ ' : '☐ ') : b.type === 'li' ? '• ' : '') + text,
+          children: runs((b.type === 'todo' ? (b.checked ? '☑ ' : '☐ ') : b.type === 'li' ? '• ' : '') + text),
           heading: b.type.startsWith('h') ? HeadingLevel.HEADING_2 : undefined,
         }))),
       ];
@@ -106,30 +134,31 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
     <article className="panel">
       <div className="panel-head">
         <button type="button" className="icon-btn back" onClick={() => go(base)} aria-label="목록으로"><IconBack /></button>
-        <div className="grow" />{r && <SourceLink href={r.url} label={meeting ? '노션 원본·첨부' : '근거 원본 열기'} />}
+        <div className="grow" />{r && <SourceLink href={r.url} label={meeting ? '노션 원본·첨부 열기' : '근거 원본 열기'} />}
       </div>
       {q.error && <ErrorNote error={q.error} onRetry={q.reload} />}
       {!r ? q.loading && <Skeleton rows={6} /> : (
         <>
           <div className="detail-title">
             <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{r.date}</span>}</div>
-            <h2>{r.title}</h2>
+            <h2>{highlight(r.title,meeting)}</h2>
             {meeting && <button className="btn" disabled={saving} onClick={download}>{saving ? '저장 중…' : '화면 내용 Word 저장'}</button>}
+            {meeting && <p className="hint">화면 저장본은 요약과 본문을 사용합니다. 최종 회의록과 녹취록은 노션 원본·첨부에서 받으세요.</p>}
             {failed && <p role="alert">저장하지 못했습니다. 다시 시도해 주세요.</p>}
           </div>
           {r.fields['신뢰 상태'] === 'AI 보충' && <p className="callout warn"><span>AI 보충</span>회사에서 확인된 사실이 아니라 AI가 보충한 설명입니다.</p>}
-          <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{highlight(k,meeting)}</dt><dd>{highlight(v,meeting)}</dd></div>)}</dl>
           <div className="doc">
             {r.blocks.map((b, i) => {
               switch (b.type) {
-                case 'h1': case 'h2': return <h3 key={i}>{b.text}</h3>;
-                case 'h3': return <h4 key={i}>{b.text}</h4>;
-                case 'li': return <p key={i} className="li">{b.text}</p>;
-                case 'todo': return <p key={i} className="li">{b.checked ? '☑' : '☐'} {b.text}</p>;
-                case 'quote': return <blockquote key={i}>{b.text}</blockquote>;
-                case 'code': return <pre key={i}>{b.text}</pre>;
+                case 'h1': case 'h2': return <h3 key={i}>{highlight(b.text,meeting)}</h3>;
+                case 'h3': return <h4 key={i}>{highlight(b.text,meeting)}</h4>;
+                case 'li': return <p key={i} className="li">{highlight(b.text,meeting)}</p>;
+                case 'todo': return <p key={i} className="li">{b.checked ? '☑' : '☐'} {highlight(b.text,meeting)}</p>;
+                case 'quote': return <blockquote key={i}>{highlight(b.text,meeting)}</blockquote>;
+                case 'code': return <pre key={i}>{highlight(b.text,meeting)}</pre>;
                 case 'divider': return <hr key={i} />;
-                default: return <p key={i}>{b.text}</p>;
+                default: return <p key={i}>{highlight(b.text,meeting)}</p>;
               }
             })}
             {!r.bodyComplete && <p className="hint">본문 일부만 표시했습니다. 전체는 원본에서 확인하세요.</p>}
