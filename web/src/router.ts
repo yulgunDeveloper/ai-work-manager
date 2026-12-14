@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
  * Hash routes (refresh-safe on GitHub Pages). Only opaque ids and enum filters go into the URL —
  * never titles, search terms or credentials.
  */
-export interface Route { tab: 'today' | 'tasks' | 'projects' | 'records' | 'more'; id?: string; sub?: string; query: URLSearchParams }
+export interface Route { tab: 'today' | 'tasks' | 'projects' | 'meetings' | 'records' | 'more'; id?: string; sub?: string; query: URLSearchParams }
 
 export function parseHash(hash = location.hash): Route {
   const [path, qs = ''] = hash.replace(/^#\/?/, '').split('?');
@@ -12,6 +12,7 @@ export function parseHash(hash = location.hash): Route {
   const query = new URLSearchParams(qs);
   switch (tab) {
     case 'tasks': return { tab, id: a, query };
+    case 'meetings':
     case 'projects': return { tab, id: a, query };
     case 'records': return { tab, sub: a || 'journal', id: b, query };
     case 'more': return { tab, query };

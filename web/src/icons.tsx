@@ -6,6 +6,7 @@ export const IconToday = I('M4 7h16M4 7v12a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V7M4 7V
 export const IconTasks = I('M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2');
 export const IconProjects = I('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z');
 export const IconRecords = I('M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M8 13h8M8 17h6');
+export const IconMeetings = I('M3 4h18v13H10l-5 4v-4H3zM7 9h10M7 13h6');
 export const IconMore = I('M5 12h.01M12 12h.01M19 12h.01');
 export const IconRefresh = I('M20 11a8 8 0 0 0-14.9-3.5M4 4v4h4M4 13a8 8 0 0 0 14.9 3.5M20 20v-4h-4');
 export const IconPlus = I('M12 5v14M5 12h14');

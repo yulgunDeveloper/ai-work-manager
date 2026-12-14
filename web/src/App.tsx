@@ -3,7 +3,7 @@ import { AREAS, type Area } from '@awm/shared';
 import { api, ApiError, setSession } from './api.ts';
 import { go, useRoute, type Route } from './router.ts';
 import { AppProvider, useApp } from './state.tsx';
-import { IconMore, IconProjects, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
+import { IconMeetings, IconMore, IconProjects, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
 import { Login } from './screens/Login.tsx';
 import { Today } from './screens/Today.tsx';
 import { Tasks } from './screens/Tasks.tsx';
@@ -44,6 +44,7 @@ const NAV = [
   { tab: 'tasks', label: '업무', Icon: IconTasks },
   { tab: 'projects', label: '프로젝트', Icon: IconProjects },
   { tab: 'records', label: '기록', Icon: IconRecords },
+  { tab: 'meetings', label: '회의록', Icon: IconMeetings },
   { tab: 'more', label: '더보기', Icon: IconMore },
 ] as const;
 
@@ -85,7 +86,8 @@ function Screen({ route }: { route: Route }) {
   switch (route.tab) {
     case 'tasks': return <Tasks route={route} />;
     case 'projects': return <Projects route={route} />;
-    case 'records': return <Records route={route} />;
+    case 'meetings':
+    case 'records': return <Records key={route.tab} route={route} />;
     case 'more': return <More />;
     default: return <Today />;
   }
