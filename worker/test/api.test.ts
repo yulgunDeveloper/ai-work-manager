@@ -206,3 +206,13 @@ describe('access restriction', () => {
     expect(res.decisions.length).toBe(1);
   });
 });
+
+it('rejects stale deletion and removes confirmed task from home and detail', async () => {
+  const { call } = setup();
+  const task = (await call('POST', '/api/tasks', { ...A, key: key(), due: '2026-12-14' })).json.data.task;
+  const path = '/api/tasks/' + task.id;
+  expect((await call('DELETE', path, { version: 'old' })).status).toBe(409);
+  expect((await call('DELETE', path, { version: task.version })).status).toBe(200);
+  expect((await call('GET', path)).status).toBe(404);
+  expect((await call('GET', '/api/home')).json.data.counts.dueToday).toBe(0);
+});
