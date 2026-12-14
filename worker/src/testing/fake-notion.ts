@@ -23,7 +23,7 @@ export class FakeNotion implements NotionClient {
   failNext(method: string, status: number, code = 'rate_limited', times = 1) {
     for (let i = 0; i < times; i++) this.failures.push({ method, error: new UpstreamError(status, code, status === 429 ? 1 : undefined) });
   }
-  get writes() { return this.calls.filter((c) => ['createPage', 'updatePage', 'appendBlocks'].includes(c.method)); }
+  get writes() { return this.calls.filter((c) => ['createPage', 'trashPage', 'updatePage', 'appendBlocks'].includes(c.method)); }
   allPages(ds: string) { return [...this.pages.values()].filter((s) => s.ds === ds).map((s) => s.page); }
 
   private hit(method: string, target: string) {
@@ -100,6 +100,14 @@ export class FakeNotion implements NotionClient {
     return structuredClone(page);
   }
 
+  async trashPage(id: string) {
+    this.hit('trashPage', id);
+    const row = this.pages.get(id);
+    if (!row) throw new UpstreamError(404, 'object_not_found');
+    row.page.in_trash = true;
+    return structuredClone(row.page);
+  }
+
   async updatePage(id: string, properties: Record<string, any>): Promise<NotionPage> {
     this.hit('updatePage', id);
     const s = this.pages.get(id);
@@ -125,7 +133,7 @@ export class FakeNotion implements NotionClient {
     this.hit('query', dsId);
     const d = this.ds.get(dsId);
     if (!d) throw new UpstreamError(404, 'object_not_found');
-    let rows = [...this.pages.values()].filter((s) => s.ds === dsId && (!body.filter || this.match(s, body.filter)));
+    let rows = [...this.pages.values()].filter((s) => s.ds === dsId && !s.page.in_trash && (!body.filter || this.match(s, body.filter)));
     const sorts = body.sorts?.length ? body.sorts : [{ timestamp: 'created_time', direction: 'descending' } as any];
     rows.sort((a, b) => {
       for (const so of sorts as any[]) {
