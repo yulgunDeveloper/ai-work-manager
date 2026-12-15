@@ -1,5 +1,5 @@
 import { confirmLeave, useUnsaved } from './useUnsaved.ts';
-import { useState, type FormEvent } from 'react';
+import { useRef,useState, type FormEvent } from 'react';
 import { RECORD_LABEL, type RecordItem, type RecordKind } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
 import { useQuery } from '../query.ts';
@@ -10,8 +10,12 @@ import { IconBack, IconSearch } from '../icons.tsx';
 
 const emphasis = [
   ['000000', /(?:\d{4}[-./년]\s*)?\d{1,2}[-./월]\s*\d{1,2}일?|\d{1,2}:\d{2}(?::\d{2})?|(?:오전|오후)?\s*\d{1,2}시(?:\s*\d{1,2}분)?/g],
+  ['C62828', /위험|오류|금지|주의사항|장애|실패|⚠️?/g],
+  ['C2410C', /담당자?|기한|마감|후속 조치|조치 필요|실행 업무|☐/g],
+  ['C2185B', /❗|📌|결정 사항|결정사항|핵심 결정|최종 결정|반드시|확정 사항|중요 사항|핵심 요약/g],
+  ['15803D', /\b(?:[A-Z]{2,}[0-9]*|TypeScript|React|Python|Java)\b|인공지능|기계학습|데이터베이스/g],
+  ['1565C0', /전력 AI|Notion|Cloudflare|GitHub|한국전력공사|전력거래소/g],
   ['1565C0', /(?:화자|발언자|참석자|Speaker)\s*(?:\d+|[A-Z])|(?:^|[\s【\[])[가-힣]{2,4}\s*(?:부장|팀장|실장|과장|차장|대리|책임|선임)님?(?=\s*[:：\]】]|\t)|^(?!일시|기한|결정|회의|안건|담당|장소|시간|일정|주제|요약|내용|참석|중요)[가-힣]{2,4}(?=\s*[:：](?:\s|$))/gm],
-  ['C2185B', /(?:❗|⚠️?|☐|📌)[ \t]*[^·\n。!?]{1,38}|(?:결정 사항|결정사항|핵심 결정|최종 결정|반드시|조치 필요|후속 조치|확정 사항|중요 사항)/g],
 ] as const;
 function segments(value:string) {
   const marks:string[] = [];
@@ -30,7 +34,7 @@ function segments(value:string) {
 }
 function highlight(value:string,enabled:boolean) {
   return enabled ? segments(value).map(({text,color},i)=>color==='000000'? <span key={i} style={{color:'light-dark(black, white)',colorScheme:'light dark',fontWeight:400}}>{text}</span> : color?
-    <strong key={i} style={{color:color==='1565C0'?'light-dark(#1565C0, #91caff)':'light-dark(#C2185B, #ff94bf)',colorScheme:'light dark',fontWeight:700}}>{text}</strong>:text) : value;
+    <strong key={i} style={{color:color==='1565C0'?'light-dark(#1565C0, #91caff)':'#'+color,colorScheme:'light dark',fontWeight:700}}>{text}</strong>:text) : value;
 }
 
 interface Filters { q: string; from: string; to: string }
@@ -51,7 +55,7 @@ export function Records({ route }: { route: Route }) {
   const { area } = useApp();
   const tab = SUBS.find((x) => x.sub === route.sub) ?? SUBS[0];
   const { kind, titleWord } = tab;
-  const meetings = tab.sub === 'meetings';
+  const meetings = tab.sub === 'meetings'||tab.sub==='transcripts';
   const base = 'records/' + tab.sub;
   // Search terms stay in memory, never in the URL.
   const [draft, setDraft] = useState<Filters>({ q: '', from: '', to: '' });
@@ -118,221 +122,12 @@ export function Records({ route }: { route: Route }) {
   );
 }
 
-type RD = RecordItem & { files?:Attachment[]; version:string; fields: Record<string, string>; blocks: { id:string; editable:boolean; type: string; text: string; checked?: boolean }[]; bodyComplete: boolean };
-
-function fit(el:HTMLTextAreaElement|null){
-  if(!el)return;
-  el.style.height='auto';
-  el.style.height=(el.scrollHeight+2)+'px';
-}
-
+type RD = RecordItem & { files?:Attachment[]; version:string; fields: Record<string, string>; blocks: { id:string; editable:boolean; runs?:Run[]; type: string; text: string; checked?: boolean }[]; bodyComplete: boolean };
 type Attachment={id:string;name:string};
-type Doc={version:string;cells:string[];separators:string[];content:string};
-type Part={id:string;text:string;heading:boolean;tab?:boolean};
-function sections(parts:Part[]){
-  const groups:Part[][]=[];
-  for(const part of parts){
-    const last=groups.at(-1);
-    if(!last||part.heading||last[0].heading)groups.push([part]);
-    else last.push(part);
-  }
-  return groups;
-}
-function joined(group:Part[]){
-  return group.map((p,i)=>(i?(p.tab?'\t':'\n'):'')+p.text).join('');
-}
-function Fields({groups}:{groups:Part[][]}){
-  return <div style={{display:'grid',gap:10,gridTemplateColumns:'minmax(0,1fr)'}}>
-    {groups.map((group,i)=>{
-      const first=group[0],label=first.heading?'소제목':groups[i-1]?.[0].heading?groups[i-1][0].text+' 내용':'본문';
-      return <textarea key={first.id} aria-label={label} name={'section-'+first.id} defaultValue={joined(group)}
-        ref={fit} onInput={e=>fit(e.currentTarget)} rows={1} required
-        style={{width:'100%',minHeight:44,lineHeight:1.65,fontWeight:first.heading?700:400,tabSize:4}}/>;
-    })}
-  </div>;
-}
-function changedText(groups:Part[][],form:FormData){
-  const edits=new Map<string,string>();
-  for(const group of groups){
-    const next=String(form.get('section-'+group[0].id)??'');
-    if(next===joined(group))continue;
-    // Split only at original block boundaries. Extra lines belong to the last block.
-    let rest=next;
-    for(let i=0;i<group.length;i++){
-      const part=group[i],after=group[i+1];
-      let end=rest.length;
-      if(after){
-        const separator=after.tab?'\t':'\n';
-        let offset=0;
-        for(let j=0;j<part.text.split(separator).length;j++){
-          end=rest.indexOf(separator,offset);
-          if(end<0)throw Error('문단 구분을 유지해 주세요. 기존 줄바꿈과 화자 사이의 탭을 확인하세요.');
-          offset=end+1;
-        }
-      }
-      const text=rest.slice(0,end);
-      rest=rest.slice(end+1);
-      if(text!==part.text){
-        if(!text.trim())throw Error('비어 있는 문단을 확인하세요.');
-        edits.set(part.id,text);
-      }
-    }
-  }
-  return edits;
-}
-function WordForm({page,file,close}:{page:string;file:Attachment;close:()=>void}){
-  const path='records/'+page+'/files/'+file.id;
-  const q=useApi<Doc>(path);
-  const [saved,setSaved]=useState<Doc>();
-  const [snapshot,setSnapshot]=useState<Doc>();
-  const [dirty,setDirty]=useState(false);
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
-  const {toast,refresh}=useApp();
-  useUnsaved(dirty);
-  const doc=snapshot??saved??q.data;
-  const groups=sections(doc?.cells.map((text,i)=>({id:String(i),text,heading:doc.separators[i]==='heading',tab:doc.separators[i]==='tab'}))??[]);
-  async function save(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();
-    if(!doc||busy)return;
-    setError('');
-    try{
-      const changes=Array.from(changedText(groups,new FormData(e.currentTarget)),([i,v])=>[Number(i),v]);
-      if(!changes.length)return setError('변경된 내용이 없습니다.');
-      setBusy(true);
-      const result=await api<Doc>(path,{method:'PATCH',body:{version:doc.version,changes}});
-      setSaved(result.data);setSnapshot(undefined);setDirty(false);
-      refresh();toast('Notion 첨부파일을 저장하고 다시 확인했습니다.','ok');
-    }catch(e){setError(e instanceof Error?e.message:'저장하지 못했습니다.')}
-    finally{setBusy(false)}
-  }
-  return <form onSubmit={save} onInput={()=>{setSnapshot(doc??undefined);setDirty(true);setError('')}}>
-    <h3 style={{overflowWrap:'anywhere'}}>{file.name}</h3>
-    <p className="hint">이 Word 파일에만 저장됩니다. Notion 페이지 본문과 다른 첨부파일은 유지됩니다.</p>
-    <div style={{position:'sticky',top:0,zIndex:2,paddingBlock:8,background:'var(--surface)'}}>
-      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
-        <button className="btn btn-primary" disabled={!dirty||busy}>{busy?'검증 중…':'파일 저장'}</button>
-        <button type="button" className="btn" disabled={busy} onClick={()=>{if(!dirty||confirmLeave())close()}}>{dirty?'취소':'닫기'}</button>
-        {doc&&!dirty&&<button className="btn" type="button" style={{color:'var(--info)'}} onClick={()=>{
-          const link=document.createElement('a');
-          link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(doc.content),c=>c.charCodeAt(0))],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
-          link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-        }}>다운로드</button>}
-      </div>
-      {error&&<p role="alert">{error}</p>}
-      {saved&&!dirty&&<p role="status">Notion 파일 저장 및 확인 완료</p>}
-    </div>
-    {q.error&&!doc&&<ErrorNote error={q.error} onRetry={q.reload}/>}
-    {doc?<fieldset key={doc.version} disabled={busy} style={{minWidth:0,padding:0,border:0}}><Fields groups={groups}/></fieldset>:q.loading&&<Skeleton rows={5}/>}
-  </form>
-}
-
-function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;busy:boolean;edit:RD|null;setEdit:(value:RD|null)=>void}){
-  const {refresh,toast}=useApp();
-  const [pending,setPending]=useState(false);
-  const [error,setError]=useState('');
-  const [dirty,setDirty]=useState(false);
-  useUnsaved(dirty);
-  const start=(x:RD|null)=>{setDirty(false);setEdit(x);setError('')};
-  const current=edit||record;
-  const initial={title:current.title,date:current.date||'',summary:current.summary||'',important:current.fields['중요사항']||''};
-  const groups=sections(current.blocks.filter(b=>b.type!=='divider').map(b=>({id:b.id,text:b.text,heading:b.type.startsWith('h')||/^(?:[①-⑳0-9. 📌☐]*)?(?:할\s*일|결정\s*사항|후속\s*조치|중요\s*사항)[:：]?$/.test(b.text.trim())})));
-  const marker=current.title.includes('회의록')?'회의록':current.title.includes('녹취')?'녹취록':'녹음';
-  async function write(updates:Record<string,unknown>[],remove=false){
-    if(pending)return;
-    if(remove&&!window.confirm('「'+current.title+'」 회의록과 첨부파일을 Notion 휴지통으로 이동할까요? 연결된 할 일은 유지됩니다.'))return;
-    setPending(true);setError('');
-    let saved=0;
-    let version=current.version;
-    try{
-      for(const changes of updates){
-        const result=await api<RD>('records/'+current.id,{method:remove?'DELETE':'PATCH',body:{version,...changes}});
-        if(!remove){
-          version=result.data.version;
-          setEdit(result.data);
-          saved++;
-        }
-      }
-      start(null);if(remove)go(base);refresh();toast(remove?'휴지통으로 이동했습니다.':'Notion 본문을 저장했습니다.','ok');
-    }catch(e){setError((saved?'일부 변경만 저장됐습니다. ':'')+(e instanceof Error?e.message:'처리 결과를 다시 확인하세요.'))}
-    finally{setPending(false)}
-  }
-  function submit(e:FormEvent<HTMLFormElement>){
-    e.preventDefault();
-    const form=new FormData(e.currentTarget);
-    const changes:Record<string,string>={};
-    for(const [key,old] of Object.entries(initial)){
-      let value=String(form.get(key));
-      if(key==='title'){value=value.trim();if(!value)return setError('제목을 입력하세요.');if(!/회의록|녹취|녹음/.test(value))value+=' '+marker}
-      if(value!==old)changes[key]=value;
-    }
-    const updates:Record<string,string>[]=Object.keys(changes).length?[changes]:[];
-    try{
-      for(const [block,text] of changedText(groups,form)){
-        if(text.length>19000)return setError('한 문단은 19,000자 이내로 입력하세요.');
-        updates.push({block,text});
-      }
-    }catch(e){return setError((e as Error).message)}
-    if(!updates.length)return setError('변경된 내용이 없습니다.');
-    void write(updates)
-  }
-  return <div style={{marginBlock:12}}>
-    {!edit?<div style={{display:'flex',gap:8}}>
-      <button className="btn" disabled={pending||busy} onClick={()=>start(record)}>본문 수정</button>
-      {record.title.includes('회의록')&&<button className="btn" style={{color:'#C62828'}} disabled={pending||busy} onClick={()=>write([{confirm:true}],true)}>삭제</button>}
-    </div>:<form onSubmit={submit}>
-      <fieldset disabled={pending} style={{border:0,minWidth:0,padding:0}}>
-        <div onInput={()=>setDirty(true)} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:12,marginBlock:12}}>
-            <label>제목<input style={{width:'100%'}} name="title" required maxLength={300} defaultValue={initial.title}/></label>
-            <label>회의 날짜<input style={{width:'100%'}} name="date" type="date" required={!!initial.date} defaultValue={initial.date}/></label>
-            <label>핵심 요약<textarea ref={fit} onInput={e=>fit(e.currentTarget)} style={{width:'100%'}} name="summary" rows={5} maxLength={2000} defaultValue={initial.summary}/></label>
-            <label>중요사항<textarea ref={fit} onInput={e=>fit(e.currentTarget)} style={{width:'100%'}} name="important" rows={4} maxLength={2000} defaultValue={initial.important}/></label>
-          {current.blocks.length>0&&<strong>본문</strong>}
-          <Fields groups={groups}/>
-        </div>
-        <p className="hint">Notion 페이지 본문을 수정합니다. Word 문서는 파일 수정 버튼에서 변경하세요.</p>
-        {!current.bodyComplete&&<p className="hint">본문 일부만 표시됩니다.</p>}
-        <button className="btn" type="submit">{pending?'저장 중…':'저장'}</button>{' '}
-        <button className="btn" type="button" onClick={()=>{if(!dirty||confirmLeave()){start(null);refresh()}}}>취소</button>
-      </fieldset>
-    </form>}
-    {error&&<p role="alert">{error}</p>}
-  </div>
-}
-
 function RecordDetail({ id, base }: { id: string; base: string }) {
   const q = useApi<RD>(`records/${id}`);
   const r = q.data;
   const meeting = r?.kind === 'journal' && /회의록|녹취|녹음/.test(r.title);
-  const [file,setFile]=useState<Attachment>();
-  const [edit,setEdit]=useState<RD|null>(null);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function download() {
-    if (!r) return;
-    setSaving(true);
-    setFailed(false);
-    try {
-      const { Document, Packer, Paragraph, TextRun, HeadingLevel } = await import('docx');
-      const runs = (v:string) => segments(v).map(({text,color})=>new TextRun({text,color,bold:!!color && color!=='000000'}));
-      const children = [
-        new Paragraph({ children: runs(r.title), heading: HeadingLevel.TITLE }),
-        new Paragraph({children:runs([r.date, r.area].filter(Boolean).join(' · '))}),
-        ...Object.entries(r.fields).map(([k,v]) => new Paragraph({children:runs(k + ' · ' + v)})),
-        ...r.blocks.flatMap(b => b.text.split('\n').map(text => new Paragraph({
-          children: runs((b.type === 'todo' ? (b.checked ? '☑ ' : '☐ ') : b.type === 'li' ? '• ' : '') + text),
-          heading: b.type.startsWith('h') ? HeadingLevel.HEADING_2 : undefined,
-        }))),
-      ];
-      if (!r.bodyComplete) children.push(new Paragraph('본문 일부만 저장되었습니다. 전체 내용은 노션 원본을 확인하세요.'));
-      const blob = await Packer.toBlob(new Document({ sections: [{ children }] }));
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = r.title.replace(/[^가-힣a-zA-Z0-9 _.-]/g, '_').slice(0,100) + '.docx';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    } catch { setFailed(true); } finally { setSaving(false); }
-  }
   return (
     <article className="panel">
       <div className="panel-head">
@@ -340,33 +135,8 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
         <div className="grow" />{r && <SourceLink href={r.url} label={meeting ? '노션 원본·첨부 열기' : '근거 원본 열기'} />}
       </div>
       {q.error && <ErrorNote error={q.error} onRetry={q.reload} />}
-      {!r ? q.loading && <Skeleton rows={6} /> : (
-        <>
-          <div className="detail-title">
-            <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{highlight(r.date,meeting)}</span>}</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <h2 style={{ flex: 1, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{highlight(r.title,meeting)}</h2>
-              {meeting && !edit && !file && (
-                <button type="button" className="btn" disabled={saving || q.loading} onClick={download}
-                  style={{ flex: 'none', color: 'var(--info)', padding: '6px 10px', fontSize: 'var(--fs-sm)' }}
-                  title="화면 내용을 Word 문서로 다운로드">
-                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-                  {saving ? '준비 중…' : '다운로드'}
-                </button>
-              )}
-            </div>
-            {meeting && !edit && !file && <p className="hint">화면의 요약과 본문을 Word 파일로 받습니다. 첨부 원본은 파일 수정 화면에서 받을 수 있습니다.</p>}
-            {failed && <p role="alert">저장하지 못했습니다. 다시 시도해 주세요.</p>}
-          </div>
-          {meeting&&!edit&&!file&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
-            {r.files?.map(f=><button key={f.id} type="button" className="btn" title={f.name} style={{color:'var(--info)',whiteSpace:'normal',overflowWrap:'anywhere'}} onClick={()=>setFile(f)}>
-              {/녹취|녹음|전사/.test(f.name)?'녹취록':f.name.includes('회의록')?'회의록':f.name} 파일 수정
-            </button>)}
-          </div>}
-          {file&&<WordForm key={file.id} page={r.id} file={file} close={()=>setFile(undefined)}/>}
-          {!file&&meeting && r.version && <MeetingActions edit={edit} setEdit={setEdit} record={r} base={base} busy={q.loading||saving}/> }
+      {!r ? q.loading && <Skeleton rows={6}/> : meeting ? <Editor record={r} base={base}/> : <><h2>{r.title}</h2>
           {r.fields['신뢰 상태'] === 'AI 보충' && <p className="callout warn"><span>AI 보충</span>회사에서 확인된 사실이 아니라 AI가 보충한 설명입니다.</p>}
-          {!file&&!edit&&<>
           <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{highlight(k,meeting)}</dt><dd>{highlight(v,meeting)}</dd></div>)}</dl>
           <div className="doc">
             {r.blocks.map((b, i) => {
@@ -384,8 +154,211 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
             {!r.bodyComplete && <p className="hint">본문 일부만 표시했습니다. 전체는 원본에서 확인하세요.</p>}
           </div>
           </>}
-        </>
-      )}
     </article>
   );
+}
+
+type Run={text:string;color:string;bold:boolean};
+const palette:Record<string,string>={pink:'C2185B',green:'15803D',blue:'1565C0',orange:'C2410C',red:'C62828',purple:'7635A5',brown:'81512E',yellow:'977100',gray:'596579',default:'000000'};
+const labels=['핵심·결정','기술 용어','화자·기관','담당·기한','위험·오류','보라','갈색','노랑','회색','검정'];
+const colorName=(hex?:string)=>Object.keys(palette).find(k=>palette[k]===hex)||'default';
+function automatic(text:string):Run[]{
+  return segments(text).map(p=>({text:p.text,color:colorName(p.color),bold:!!p.color&&p.color!=='000000'}));
+}
+function draw(el:HTMLElement,runs:Run[]){
+  el.replaceChildren(...runs.map(r=>{
+    const node=document.createElement('span');
+    node.style.color='#'+(palette[r.color]||'000000');
+    node.style.fontWeight=r.bold?'700':'400';
+    node.textContent=r.text;
+    return node;
+  }));
+}
+function read(el:HTMLElement){
+  const out:Run[]=[];
+  function add(text:string,node:HTMLElement){
+    if(!text)return;
+    const style=getComputedStyle(node);
+    const color=colorName(style.color.match(/\d+/g)?.slice(0,3).map(n=>Number(n).toString(16).padStart(2,'0')).join('').toUpperCase());
+    const bold=Number(style.fontWeight)>=600;
+    const last=out.at(-1);
+    if(last&&last.bold===bold&&last.color===color)last.text+=text;
+    else out.push({text,color,bold});
+  }
+  function visit(node:Node){
+    if(node.nodeType===3)add(node.textContent||'',node.parentElement!);
+    if(node instanceof HTMLElement){
+      if(node.tagName==='BR'&&node.nextSibling)add('\n',node);
+      if(node!==el&&/^(DIV|P)$/.test(node.tagName)&&node.previousSibling)add('\n',node);
+      node.childNodes.forEach(visit);
+    }
+  }
+  visit(el);
+  return out;
+}
+function Editor({record,base}:{record:RD;base:string}){
+  const {refresh,toast}=useApp();
+  const [r,setRecord]=useState(record);
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [epoch,reset]=useState(0);
+  const [dirty,setDirty]=useState(false);
+  useUnsaved(dirty);
+  const form=useRef<HTMLDivElement>(null);
+  const changed=useRef(new Set<string>());
+  const [part,select]=useState(base.endsWith('transcripts')?1:0);
+  const pivot=r.blocks.findIndex(b=>/녹취|녹음.*전사|대화 전문|화자별 전사문/.test(b.text)&& (b.type.startsWith('h')||b.text.length<30&&/^(?:#*\s*)?(?:원본\s*)?녹취록/.test(b.text)));
+  const split=pivot>0;
+  const transcript=split?part===1:/녹취|녹음/.test(r.title)&&!r.title.includes('회의록');
+  const meta={title:r.title,date:r.date||'',summary:r.summary||'',important:r.fields['중요사항']||''};
+  const fields=()=>Array.from(form.current!.querySelectorAll<HTMLElement>('[data-block]'));
+  function mark(el:HTMLElement){changed.current.add(el.dataset.block!);setDirty(true)}
+  function format(color?:string){
+    const sel=getSelection();
+    if(!sel?.rangeCount||sel.isCollapsed)return setError('본문에서 바꿀 문구를 먼저 선택하세요.');
+    const node=sel.getRangeAt(0).commonAncestorContainer;
+    const el=fields().find(e=>e.contains(node));
+    if(!el)return setError('한 문단 안에서 문구를 선택해 주세요.');
+    setError('');
+    document.execCommand('styleWithCSS',false,'true');
+    if(color)document.execCommand('foreColor',false,'#'+color);
+    if(!color||(color!=='000000')!==document.queryCommandState('bold'))document.execCommand('bold');
+    mark(el);
+  }
+  function restore(next:RD){
+    changed.current.clear();setDirty(false);setRecord(next);reset(n=>n+1);setError('');
+  }
+  async function save(remove=false){
+    if(remove&&!confirm('이 항목의 회의록, 녹취록과 첨부파일을 함께 Notion 휴지통으로 이동할까요?'))return;
+    let current=r;
+    setBusy(true);setError('');
+    try{
+      const updates:Record<string,string>={};
+      for(const [key,old] of Object.entries(meta)){
+        const input=form.current!.querySelector<HTMLInputElement>('[name="'+key+'"]')!;
+        if(input.value!==old)updates[key]=input.value;
+      }
+      if(updates.title!==undefined){
+        updates.title=updates.title.trim();
+        if(!updates.title)throw Error('제목을 입력해 주세요.');
+        if(!/회의록|녹취|녹음/.test(updates.title))updates.title+=r.title.includes('회의록')?' 회의록':' 녹취록';
+      }
+      const patch=async(body:object)=>{
+        current=(await api<RD>('records/'+r.id,{method:remove?'DELETE':'PATCH',body:{version:current.version,...body}})).data;
+      };
+      if(remove){
+        await patch({confirm:true});setDirty(false);go(base);
+      }else{
+        if(Object.keys(updates).length)await patch(updates);
+        for(const el of fields()){
+          const block=el.dataset.block!;
+          if(!changed.current.has(block))continue;
+          const runs=read(el);
+          if(!block.startsWith('new-'))await patch({block,runs});
+          else if(runs.length)await patch({block:'',runs,after:block==='new-minutes'?r.blocks[pivot-1].id:undefined});
+          changed.current.delete(block);
+        }
+        restore(current);
+      }
+      refresh();toast(remove?'휴지통으로 이동했습니다.':'Notion에 저장했습니다.','ok');
+    }catch(e){
+      if(current!==r)setRecord({...r,version:current.version});
+      setError((current!==r?'일부만 저장되었습니다. ':'')+(e instanceof Error?e.message:'저장 실패'));
+    }finally{setBusy(false)}
+  }
+  async function download(){
+    setBusy(true);setError('');
+    try{
+      const {Document,Packer,Paragraph,TextRun}=await import('docx');
+      const value=(key:string)=>form.current!.querySelector<HTMLInputElement>('[name="'+key+'"]')!.value;
+      const title=transcript?value('title').replace(/회의록/g,'녹취록'):value('title');
+      const children=[new Paragraph({children:[new TextRun({text:title,bold:true,size:32})]}),new Paragraph([value('date'),r.area].filter(Boolean).join(' · '))];
+      function paragraph(runs:Run[],heading=false){
+        const lines:InstanceType<typeof TextRun>[]=[];
+        for(const run of runs)run.text.split('\n').forEach((text,i)=>lines.push(new TextRun({text,break:i?1:0,bold:heading||run.bold,color:palette[run.color],size:heading?26:21})));
+        children.push(new Paragraph({children:lines,spacing:{after:120}}));
+      }
+      if(!transcript||!split){
+        for(const [k,label] of [['summary','핵심 요약'],['important','중요사항']])if(value(k))paragraph(automatic(label+' · '+value(k)));
+      }
+      for(const el of fields().filter(e=>!e.closest('[hidden]'))){
+        const runs=read(el);
+        if(!runs.length)continue;
+        if(el.dataset.prefix)runs.unshift(...automatic(el.dataset.prefix));
+        paragraph(runs,el.dataset.heading==='true');
+      }
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(await Packer.toBlob(new Document({sections:[{children}]})));
+      link.download=title.replace(/[^가-힣a-zA-Z0-9 _.-]/g,'_').slice(0,110)+'.docx';
+      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    }catch{setError('다운로드에 실패했습니다.')}finally{setBusy(false)}
+  }
+  return <div ref={form} key={epoch} className="paperEditor" onInput={()=>setDirty(true)}>
+    <style>{`
+    .paperEditor{background:white;color:#192637;color-scheme:light;border-radius:12px;padding:12px;min-width:0}
+    .paperEditor input,.paperEditor textarea{color:#111;background:white;width:100%;border:1px solid #e2e7ee;border-radius:7px;padding:8px;font:inherit;min-width:0}
+    .paperEditor textarea{resize:vertical;min-height:64px;field-sizing:content}
+    .paperEditor button{font-size:13px;border-radius:7px;border:1px solid #dde4ec;padding:6px 9px;color:#30425b;background:white;cursor:pointer}
+    .paperEditor button:disabled{opacity:.55}
+    .paperEditor button[aria-pressed=true],.paperEditor button.save{background:#245bc9;color:white}
+    .paperEditor label{display:block;font-size:13px;margin:10px 0}
+    .paperEditor .tools{position:sticky;top:0;z-index:3;background:white;padding:9px 0;border-block:1px solid #e4e9ef}
+    .paperEditor .line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+    .paperEditor [data-block]{padding:5px 6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.8;min-height:32px;outline:none;border-radius:5px;color:black}
+    .paperEditor [data-block]:focus{box-shadow:0 0 0 2px #9abefc;background:#f9fbff}
+    .paperEditor [data-heading=true]{font-size:18px;margin-top:14px}
+    .paperEditor [data-heading=true] *{font-weight:700!important}
+    .paperEditor [data-block]:empty:before{content:'본문 입력';color:#687990;pointer-events:none}
+    .paperEditor [data-prefix]:before{content:attr(data-prefix)}
+    `}</style>
+    <div className="line">
+      <input aria-label="제목" name="title" defaultValue={meta.title} disabled={busy} style={{flex:'1 1 135px',fontSize:17,fontWeight:700}}/>
+      <button style={{color:'#1565C0',display:'flex',alignItems:'center',gap:5}} disabled={busy||!r.bodyComplete} onClick={download}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>다운로드</button>
+    </div>
+    <div className="line" style={{margin:'10px 0'}}>
+      <input aria-label="업무일" type="date" name="date" style={{width:155}} disabled={busy} defaultValue={meta.date}/>
+      {split&&['회의록','녹취록'].map((v,i)=><button key={v} aria-pressed={part===i} onClick={()=>select(i)}>{v}</button>)}
+    </div>
+    <div hidden={split&&transcript}>
+      <label>핵심 요약<textarea disabled={busy} name="summary" defaultValue={meta.summary}/></label>
+      <label>중요사항<textarea disabled={busy} name="important" defaultValue={meta.important}/></label>
+      {r.fields['일정 연결']}
+    </div>
+    <div className="tools">
+      <div className="line" onMouseDown={e=>e.preventDefault()}>
+        {Object.values(palette).map((c,i)=><button key={c} disabled={busy} aria-label={labels[i]} title={labels[i]} onClick={()=>format(c)} style={{background:'#'+c,width:24,height:24,borderRadius:20}}/>)}
+        <button disabled={busy} onClick={()=>format()}><b>굵게</b></button>
+        <button disabled={busy} onClick={()=>{
+          const el=fields().find(e=>e.contains(getSelection()?.anchorNode||null));
+          if(!el)return setError('자동 강조할 문단을 먼저 선택하세요.');
+          draw(el,automatic(read(el).map(p=>p.text).join('')));mark(el);setError('');
+        }}>문단 자동 강조</button>
+        <button className="save" disabled={busy||!dirty} onClick={()=>save()}>{busy?'처리 중…':'저장'}</button>
+        {dirty&&<button disabled={busy} onClick={()=>{if(confirmLeave())restore(record)}}>취소</button>}
+      </div>
+      {error&&<div role="alert" style={{color:'#C62828'}}>{error}</div>}
+    </div>
+    <p style={{fontSize:12,color:'#54657c'}}>본문을 눌러 편집하세요. 문구를 선택한 뒤 색을 바꿀 수 있습니다.</p>
+    {!r.bodyComplete&&<p role="alert">본문 일부만 불러왔습니다. 전체 내용은 Notion에서 확인하세요.</p>}
+    {[...r.blocks,...(split?['new-minutes','new-end']:['new-end']).map(id=>({id,text:'',type:'p',editable:true,checked:false,runs:undefined}))].map((b,i)=>{
+      const heading=b.type.startsWith('h');
+      const hidden=split&&(b.id==='new-minutes'?transcript:(i>=pivot)!==transcript);
+      if(b.type==='divider')return <hr key={b.id} hidden={hidden}/>;
+      const prefix=b.type==='todo'?(b.checked?'☑ ':'☐ '):b.type==='li'?'• ':'';
+      return <div key={b.id} hidden={hidden} role="textbox" aria-label={!b.id.startsWith('new-')?'본문 '+(i+1):'새 문단'} aria-multiline
+        data-block={b.id} data-heading={heading} data-prefix={prefix} contentEditable={!busy}
+        ref={el=>{
+          if(!el||el.dataset.ready)return;
+          el.dataset.ready='1';
+          const styled=b.runs?.some(p=>p.color!=='default'||p.bold);
+          const runs=styled&&b.runs?b.runs.map(p=>({...p,color:p.color.replace('_background','')})):automatic(b.text);
+          draw(el,runs);
+        }}
+        onInput={e=>mark(e.currentTarget)}
+        onDrop={e=>e.preventDefault()}
+        onPaste={e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}}
+        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();document.execCommand('insertLineBreak')}}}/>;
+    })}
+    <button disabled={busy} style={{color:'#C62828',marginTop:22}} onClick={()=>save(true)}>기록 전체 삭제</button>
+  </div>
 }
