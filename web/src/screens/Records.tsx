@@ -247,10 +247,17 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
         <>
           <div className="detail-title">
             <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{highlight(r.date,meeting)}</span>}</div>
-            <h2>{highlight(r.title,meeting)}</h2>
-            {meeting && !edit && <button className="btn" disabled={saving||q.loading} onClick={download} title="화면 내용을 Word 문서로 다운로드">
-              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-              {saving ? '준비 중…' : '다운로드'}</button>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <h2 style={{ flex: 1, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{highlight(r.title,meeting)}</h2>
+              {meeting && !edit && (
+                <button type="button" className="btn" disabled={saving || q.loading} onClick={download}
+                  style={{ flex: 'none', color: 'var(--info)', padding: '6px 10px', fontSize: 'var(--fs-sm)' }}
+                  title="화면 내용을 Word 문서로 다운로드">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+                  {saving ? '준비 중…' : '다운로드'}
+                </button>
+              )}
+            </div>
             {meeting && !edit && <p className="hint">화면의 요약과 본문을 Word 파일로 받습니다. 최종 회의록과 녹취록은 노션 원본·첨부에서 받으세요.</p>}
             {failed && <p role="alert">저장하지 못했습니다. 다시 시도해 주세요.</p>}
           </div>
