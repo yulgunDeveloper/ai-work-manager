@@ -1,9 +1,10 @@
 import {
-  AREAS, CLOSED, RECORD_KINDS, STATUSES, ValidationError, bucketTasks, buildHome, isIsoDate, kstDate, kstRange,
-  parseCreate, parsePatch,
-  type ApiErr, type Area, type HistoryEntry, type HomeFilter, type RecordKind, type Status, type Task, type TaskInput,
+  AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, kstDate, kstRange,
+  normalizeStatus, parseCreate, parsePatch,
+  type ApiErr, type Area, type HistoryEntry, type RecordKind, type Status, type Task, type TaskInput, type TaskView,
 } from '@awm/shared';
 import { AuthError, type Identity, type Verifier } from './auth.ts';
+import { Sessions, clearCookie, readCookie, sessionCookie } from './session.ts';
 import { readCalendar } from './calendar.ts';
 import {
   FIELD_LABEL, displayValue, historyBlock, parseHistory, taskProps, toBody, toProject, toRecord, toTask, blockText,
@@ -22,6 +23,12 @@ export interface Deps {
   fetcher?: typeof fetch;
   /** Upper bound of Notion pages read for one aggregate; beyond it the answer is marked partial. */
   maxPages?: number;
+  /** Server-side login sessions (HttpOnly cookie). Without it only Bearer ID tokens are accepted. */
+  sessions?: Sessions;
+  /** Accounts allowed to use an existing session. Removing a sub here locks out its sessions at once. */
+  allowedSubs?: string[];
+  /** Mark the session cookie Secure (default true; the local mock server runs on plain http). */
+  secureCookies?: boolean;
 }
 
 class HttpError extends Error {
@@ -93,6 +100,11 @@ export function createApp(deps: Deps) {
   }
 
   // ---------- handlers ----------
+  /**
+   * One aggregate for the Today and Tasks screens (DEV-01): every open task of every area, active projects and recent journals.
+   * The browser caches it and derives counts, views and area filters locally, so switching tabs or filters costs no request.
+   * The three Notion queries run in parallel.
+   */
   async function home(url: URL) {
     const area = parseArea(url.searchParams.get('area'));
     const today = kstDate(now());
@@ -100,7 +112,7 @@ export function createApp(deps: Deps) {
       openTasks(area, today),
       queryAll(deps.ds.projects, { filter: and(areaFilter(PROJECT.area, area)) }),
       deps.notion.query(deps.ds.journal, {
-        filter: and(areaFilter(RECORDS.journal.area, area)), sorts: [{ property: RECORDS.journal.date, direction: 'descending' }], page_size: 5,
+        filter: and(areaFilter(RECORDS.journal.area, area)), sorts: [{ property: RECORDS.journal.date, direction: 'descending' }], page_size: 10,
       }),
     ]);
     if (tasks.status === 'rejected') throw tasks.reason; // core data: fail loudly, never show zeros
@@ -116,31 +128,79 @@ export function createApp(deps: Deps) {
     return { data, partial };
   }
 
+  /**
+   * Old GitHub Pages build (Bearer token) still expects the previous home layout. Kept only so that
+   * page keeps working until it is replaced by the redirect; cookie (new app) clients never get this.
+   */
+  function legacyHome(h: ReturnType<typeof buildHome>) {
+    const old = (t: Task) => ({ ...t, priority: t.rawPriority || PRIORITY_STORE[t.priority] });
+    const open = h.tasks;
+    const focus = applyView(open, 'attention', h.today).slice(0, 5);
+    const shown = new Set(focus.map((t) => t.id));
+    const pick = (f: (t: Task) => boolean) => open.filter((t) => !shown.has(t.id) && f(t));
+    return {
+      ...h,
+      counts: { ...h.counts, urgent: open.filter((t) => t.priority === 'HIGH').length, waiting: open.filter((t) => t.status === 'WAITING').length },
+      focus: focus.map(old), important: pick((t) => t.important).map(old), inProgress: pick((t) => t.status === 'IN_PROGRESS').map(old),
+      waiting: pick((t) => t.status === 'WAITING').map(old), tasks: open.map(old),
+    };
+  }
+
   async function listTasks(url: URL) {
     const q = url.searchParams;
     const area = parseArea(q.get('area'));
     const today = kstDate(now());
-    const view = q.get('view') as HomeFilter | null;
+    let view = q.get('view') as string | null;
+    let statusParam = q.get('status');
+    // Old bookmarks: #/tasks?view=urgent|waiting keep working.
+    const legacy = view ? LEGACY_VIEWS[view] : undefined;
+    if (legacy) { if (typeof legacy === 'string') view = legacy; else { view = null; statusParam = legacy.status; } }
     if (view) {
-      if (!['urgent', 'dueToday', 'waiting', 'overdue'].includes(view)) throw new HttpError(400, 'BAD_REQUEST', '보기 값이 올바르지 않습니다.');
+      if (!(view in TASK_VIEWS)) throw new HttpError(400, 'BAD_REQUEST', '보기 값이 올바르지 않습니다.');
       const r = await openTasks(area, today);
-      return { data: bucketTasks(r.tasks, today)[view], partial: !r.complete };
+      return { data: applyView(r.tasks, view as TaskView, today), partial: !r.complete };
     }
-    const status = q.get('status');
-    if (status && !STATUSES.includes(status as Status)) throw new HttpError(400, 'BAD_REQUEST', '상태 값이 올바르지 않습니다.');
+    // status: one of the 5 statuses, a legacy code (INBOX, HOLD), or 'closed' (완료 + 취소).
+    const closed = statusParam === 'closed';
+    const status = closed ? null : statusParam ? normalizeStatus(statusParam) : null;
+    if (statusParam && !closed && !status) throw new HttpError(400, 'BAD_REQUEST', '상태 값이 올바르지 않습니다.');
     const project = q.get('project');
     if (project && !ID_RE.test(project)) throw new HttpError(400, 'BAD_REQUEST', '프로젝트 값이 올바르지 않습니다.');
     const filters: any[] = [...areaFilter(TASK.area, area)];
-    if (status) filters.push({ property: TASK.status, status: { equals: status } });
+    if (closed) filters.push({ or: CLOSED.map((s) => ({ property: TASK.status, status: { equals: s } })) });
+    else if (status) filters.push(statusMatch(status));
     else if (!project) filters.push(...CLOSED.map((s) => ({ property: TASK.status, status: { does_not_equal: s } })));
     if (project) filters.push({ property: TASK.project, relation: { contains: project } });
-    const sorts: QueryBody['sorts'] = status === 'DONE' || status === 'CANCELLED'
+    const isClosed = closed || (status && CLOSED.includes(status));
+    const sorts: QueryBody['sorts'] = isClosed
       ? [{ property: TASK.edited, direction: 'descending' }]
-      : [{ property: TASK.priority, direction: 'ascending' }, { property: TASK.due, direction: 'ascending' }];
+      : [{ property: TASK.due, direction: 'ascending' }];
     const r = await deps.notion.query(deps.ds.tasks, {
       filter: and(filters), sorts, page_size: 50, start_cursor: q.get('cursor') || undefined,
     });
-    return { data: r.results.map((p) => toTask(p, today)), nextCursor: r.has_more ? r.next_cursor : null };
+    const data = r.results.map((p) => toTask(p, today));
+    return { data: isClosed ? data : data.sort(byPriority), nextCursor: r.has_more ? r.next_cursor : null };
+  }
+
+  /** A new status also matches the legacy codes that map onto it (WAITING ⇐ HOLD, TODO ⇐ INBOX). */
+  function statusMatch(status: Status) {
+    const codes = [status, ...Object.entries(LEGACY_STATUS).filter(([, v]) => v === status).map(([k]) => k)];
+    return codes.length === 1 ? { property: TASK.status, status: { equals: status } } : { or: codes.map((c) => ({ property: TASK.status, status: { equals: c } })) };
+  }
+
+  /** 완료·취소 건수(DEV-03 상태 필터). 미완료 건수는 브라우저가 home 데이터로 센다. */
+  async function closedCounts(url: URL) {
+    const area = parseArea(url.searchParams.get('area'));
+    const r = await queryAll(deps.ds.tasks, { filter: and([{ or: CLOSED.map((s) => ({ property: TASK.status, status: { equals: s } })) }, ...areaFilter(TASK.area, area)]) });
+    const counts: Record<string, number> = { DONE: 0, CANCELLED: 0 };
+    const byArea: Record<string, Record<string, number>> = {};
+    for (const p of r.pages) {
+      const t = toTask(p);
+      counts[t.status] = (counts[t.status] ?? 0) + 1;
+      const a = t.area ?? '';
+      (byArea[a] ??= { DONE: 0, CANCELLED: 0 })[t.status] = (byArea[a][t.status] ?? 0) + 1;
+    }
+    return { data: { counts, byArea }, partial: !r.complete };
   }
 
   async function taskDetail(id: string) {
@@ -169,12 +229,12 @@ export function createApp(deps: Deps) {
       const created = await deps.notion.createPage(
         deps.ds.tasks,
         taskProps({ ...fields, webKey: key, calSync: fields.due ? '대기' : '해당 없음', doneOn: fields.status === 'DONE' ? today : undefined }),
-        taskBodyTemplate({ at: new Date(now()).toISOString(), field: '생성', from: '', to: fields.status ?? 'TODO', reason: '웹에서 등록' }),
+        taskBodyTemplate({ at: new Date(now()).toISOString(), field: '생성', from: '', to: displayValue('status', fields.status ?? 'TODO'), reason: '웹에서 등록' }),
       );
+      // The create response already carries the stored properties: no extra read.
       const after = await findByKey(input.key);
-      const page = await deps.notion.getPage(created.id);
       return {
-        data: { task: toTask(page, today), existing: false },
+        data: { task: toTask(created, today), existing: false },
         ...(after.length > 1 ? { warning: `같은 요청 키의 업무가 ${after.length}건 확인되었습니다. Notion에서 중복을 확인하세요.` } : {}),
       };
     })();
@@ -200,8 +260,10 @@ export function createApp(deps: Deps) {
     const extra: { doneOn?: string | null; calSync?: string } = {};
     const history: HistoryEntry[] = [];
     const at = new Date(now()).toISOString();
+    // For status/priority the "from" value is the stored original (e.g. 보류, P0), so the legacy value stays recoverable from history.
+    const before = (k: keyof TaskInput) => (k === 'status' ? current.rawStatus : k === 'priority' ? current.rawPriority : (current as any)[k]);
     for (const [k, v] of Object.entries(diff) as [keyof TaskInput, unknown][])
-      history.push({ at, field: FIELD_LABEL[k], from: displayValue(k, (current as any)[k]), to: displayValue(k, v), reason });
+      history.push({ at, field: FIELD_LABEL[k], from: displayValue(k, before(k)), to: displayValue(k, v), reason });
     if (diff.status === 'DONE' && !current.doneOn) extra.doneOn = today;
     if (diff.status && diff.status !== 'DONE' && current.status === 'DONE') extra.doneOn = null; // 재개
     if (extra.doneOn !== undefined) history.push({ at, field: TASK.doneOn, from: current.doneOn ?? '', to: extra.doneOn ?? '', reason });
@@ -210,9 +272,9 @@ export function createApp(deps: Deps) {
       extra.calSync = diff.due || current.calendarId ? '대기' : '해당 없음';
     }
 
-    await deps.notion.updatePage(page.id, taskProps({ ...diff, ...extra }));
-    await appendHistory(page.id, history);
-    const fresh = toTask(await deps.notion.getPage(page.id), today);
+    // Property update and history append are independent: run them together. The update response is the saved state.
+    const [updated] = await Promise.all([deps.notion.updatePage(page.id, taskProps({ ...diff, ...extra })), appendHistory(page.id, history)]);
+    const fresh = toTask(updated, today);
     const mismatched = (Object.keys(diff) as (keyof TaskInput)[]).filter((k) => ((fresh as any)[k] ?? '') !== ((diff as any)[k] ?? ''));
     return {
       data: { task: fresh, changed: Object.keys(diff) },
@@ -376,22 +438,73 @@ export function createApp(deps: Deps) {
     'Referrer-Policy': 'no-referrer',
   };
 
+  const secure = deps.secureCookies ?? true;
+  const allowedSubs = deps.allowedSubs ? new Set(deps.allowedSubs) : null;
+
+  /** Who is calling: the session cookie first, then a Bearer Google ID token (older clients, tests). */
+  async function identify(req: Request): Promise<{ who: Identity; viaCookie: boolean; setCookie?: string }> {
+    const sid = deps.sessions ? readCookie(req) : null;
+    if (sid && deps.sessions) {
+      const s = await deps.sessions.resolve(sid);
+      if (s) {
+        if (allowedSubs && !allowedSubs.has(s.who.sub)) throw new AuthError(403, '이 계정은 접근이 허용되지 않았습니다.');
+        return { who: s.who, viaCookie: true, setCookie: s.renewMaxAge ? sessionCookie(sid, s.renewMaxAge, secure) : undefined };
+      }
+    }
+    const auth = req.headers.get('Authorization') ?? '';
+    if (!auth.startsWith('Bearer ')) throw new AuthError(401, '로그인이 필요합니다.');
+    return { who: await deps.verify(auth.slice(7)), viaCookie: false };
+  }
+
+  async function login(body: unknown): Promise<{ out: Out; cookie: string }> {
+    if (!deps.sessions) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
+    const credential = (body as { credential?: unknown } | null)?.credential;
+    if (typeof credential !== 'string' || credential.length > 4096) throw new AuthError(401, '로그인이 필요합니다.');
+    const who = await deps.verify(credential);
+    const { id, maxAge } = await deps.sessions.create(who);
+    return { out: { data: { allowed: true, name: who.name } }, cookie: sessionCookie(id, maxAge, secure) };
+  }
+
   return async function handle(req: Request): Promise<Response> {
     const requestId = crypto.randomUUID();
     const url = new URL(req.url);
-    const headers = { ...baseHeaders, ...cors(req) };
+    const headers: Record<string, string> = { ...baseHeaders, ...cors(req) };
     const send = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
 
     try {
       // Requests from a browser origin we don't know are refused outright (CORS is not the only guard).
+      // The app's own origin (same-origin hosting) is always allowed.
       const origin = req.headers.get('Origin');
-      if (origin && !deps.origins.includes(origin)) throw new HttpError(403, 'FORBIDDEN_ORIGIN', '허용되지 않은 출처입니다.');
+      const knownOrigin = !!origin && (origin === url.origin || deps.origins.includes(origin));
+      if (origin && !knownOrigin) throw new HttpError(403, 'FORBIDDEN_ORIGIN', '허용되지 않은 출처입니다.');
       if (!url.pathname.startsWith('/api/')) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
+      const writing = req.method !== 'GET' && req.method !== 'HEAD';
 
-      const auth = req.headers.get('Authorization') ?? '';
-      if (!auth.startsWith('Bearer ')) throw new AuthError(401, '로그인이 필요합니다.');
-      const who = await deps.verify(auth.slice(7));
+      // Login / logout do not need an existing identity. Both require a known Origin (login CSRF).
+      if (url.pathname === '/api/auth/session' || url.pathname === '/api/auth/logout') {
+        if (req.method !== 'POST') throw new HttpError(405, 'METHOD', '허용되지 않은 방식입니다.');
+        if (!knownOrigin) throw new HttpError(403, 'FORBIDDEN_ORIGIN', '허용되지 않은 출처입니다.');
+        if (url.pathname === '/api/auth/logout') {
+          const sid = readCookie(req);
+          if (sid && deps.sessions) await deps.sessions.destroy(sid);
+          headers['Set-Cookie'] = clearCookie(secure);
+          return send(200, { data: { ok: true }, fetchedAt: new Date(now()).toISOString(), nextCursor: null, partial: false });
+        }
+        const raw = await req.text();
+        if (raw.length > 8_000) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
+        let parsed: unknown;
+        try { parsed = JSON.parse(raw || '{}'); } catch { throw new HttpError(400, 'BAD_REQUEST', 'JSON 형식이 아닙니다.'); }
+        const r = await login(parsed);
+        headers['Set-Cookie'] = r.cookie;
+        return send(200, { data: r.out.data, fetchedAt: new Date(now()).toISOString(), nextCursor: null, partial: false });
+      }
+
+      const ident = await identify(req);
+      const who = ident.who;
+      // Cookie-authenticated writes must come from our own pages (CSRF guard on top of SameSite=Strict).
+      if (ident.viaCookie && writing && !knownOrigin) throw new HttpError(403, 'FORBIDDEN_ORIGIN', '허용되지 않은 출처입니다.');
+      if (ident.setCookie) headers['Set-Cookie'] = ident.setCookie;
 
       let body: unknown;
       if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
@@ -404,10 +517,10 @@ export function createApp(deps: Deps) {
       const route = `${req.method} ${path[0] ?? ''}${path.length > 1 ? '/:id' : ''}`;
       let out: Out;
       switch (route) {
-        case 'GET me': out = { data: { allowed: true, name: who.name, areas: AREAS, calendarIds: deps.calendars.length } }; break;
-        case 'GET home': out = await home(url); break;
+        case 'GET me': out = { data: { allowed: true, name: who.name, areas: AREAS, calendarIds: deps.calendars.length, session: ident.viaCookie } }; break;
+        case 'GET home': { const r = await home(url); out = ident.viaCookie ? r : { ...r, data: legacyHome(r.data) }; break; }
         case 'GET tasks': out = await listTasks(url); break;
-        case 'GET tasks/:id': out = await taskDetail(path[1]); break;
+        case 'GET tasks/:id': out = path[1] === 'counts' && path.length === 2 ? await closedCounts(url) : await taskDetail(path[1]); break;
         case 'POST tasks': out = await createTask(body); break;
         case 'DELETE tasks/:id': {
           if (path.length !== 2 || !body || typeof body !== 'object' || !('version' in body) || typeof body.version !== 'string')
@@ -415,6 +528,9 @@ export function createApp(deps: Deps) {
           const page = await pageIn(path[1], deps.ds.tasks);
           if (toTask(page, kstDate(now())).version !== body.version)
             throw new HttpError(409, 'CONFLICT', '업무가 변경되어 삭제하지 않았습니다. 최신 내용을 확인하세요.');
+          // Leave a deletion entry in the page body first, so the Notion trash copy shows when and why it was removed.
+          const reason = typeof (body as any).reason === 'string' ? String((body as any).reason).trim().slice(0, 500) : '';
+          try { await appendHistory(page.id, [{ at: new Date(now()).toISOString(), field: '삭제', from: '', to: '웹에서 삭제', reason }]); } catch { /* best effort */ }
           const result = await deps.notion.trashPage(page.id);
           if (!result.in_trash && !result.archived)
             throw new HttpError(502, 'UPSTREAM', '휴지통 이동을 확인하지 못했습니다.');
@@ -444,6 +560,7 @@ export function createApp(deps: Deps) {
       console.log(JSON.stringify({ requestId, status: err.status, code: err.code, path: url.pathname }));
       const payload: ApiErr & { detail?: unknown } = { code: err.code, message: err.message, requestId, retryable: err.retryable };
       if (err.extra) payload.detail = err.extra;
+      if (err.status === 401 && readCookie(req)) headers['Set-Cookie'] = clearCookie(secure); // stale session cookie
       const h = err.status === 429 ? { ...headers, 'Retry-After': String((e as UpstreamError).retryAfter ?? 5) } : headers;
       return new Response(JSON.stringify(payload), { status: err.status, headers: h });
     }

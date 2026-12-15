@@ -2,7 +2,11 @@
  * Fictional sample data (가상 데이터) for tests and the local mock server. Not production data.
  * Mirrors the property names of the real Notion data sources.
  */
-import { AREAS, STATUSES, PRIORITIES, CAL_SYNC, kstDate } from '@awm/shared';
+import { AREAS, CAL_SYNC, kstDate } from '@awm/shared';
+
+/** Options exactly as they exist in the real Notion 업무 관리 DB (legacy values included). */
+export const NOTION_STATUS_OPTIONS = ['INBOX', 'TODO', 'IN_PROGRESS', 'WAITING', 'HOLD', 'DONE', 'CANCELLED'];
+export const NOTION_PRIORITY_OPTIONS = ['P0', 'P1', 'P2', 'P3', 'P4'];
 import type { DataSources } from '../app.ts';
 import { FakeNotion } from './fake-notion.ts';
 import { PROJECT, RECORDS, TASK } from '../schema.ts';
@@ -20,7 +24,7 @@ export function makeFake(): FakeNotion {
   const n = new FakeNotion();
   n.addDataSource(DS.tasks, {
     [TASK.title]: { type: 'title' }, [TASK.ref]: { type: 'unique_id' }, [TASK.area]: { type: 'select', options: areas },
-    [TASK.priority]: { type: 'select', options: [...PRIORITIES] }, [TASK.status]: { type: 'status', options: [...STATUSES] },
+    [TASK.priority]: { type: 'select', options: NOTION_PRIORITY_OPTIONS }, [TASK.status]: { type: 'status', options: NOTION_STATUS_OPTIONS },
     [TASK.important]: { type: 'checkbox' }, [TASK.requester]: { type: 'rich_text' }, [TASK.assignee]: { type: 'rich_text' },
     [TASK.doneCriteria]: { type: 'rich_text' }, [TASK.nextAction]: { type: 'rich_text' }, [TASK.waitReason]: { type: 'rich_text' },
     [TASK.calendarId]: { type: 'rich_text' }, [TASK.calSync]: { type: 'select', options: [...CAL_SYNC] }, [TASK.webKey]: { type: 'rich_text' },

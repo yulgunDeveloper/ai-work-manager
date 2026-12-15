@@ -37,7 +37,7 @@ describe('TC-18 idempotent create', () => {
     expect(retry.status).toBe(200);
     expect(retry.json.data.existing).toBe(true);
     expect(notion.allPages(DS.tasks)).toHaveLength(1);
-    expect(retry.json.data.task).toMatchObject({ status: 'TODO', priority: 'P2', due: '2026-12-18', calSync: '대기' });
+    expect(retry.json.data.task).toMatchObject({ status: 'TODO', priority: 'NORMAL', important: false, due: '2026-12-18', calSync: '대기' });
   });
   it('validates required fields server-side', async () => {
     const { call, notion } = setup();
@@ -58,7 +58,7 @@ describe('TC-19 completion with evidence', () => {
     expect(res.json.data.task).toMatchObject({ status: 'DONE', doneOn: '2026-12-14' });
     const detail = (await call('GET', `/api/tasks/${created.id}`)).json.data;
     expect(detail.status).toBe('DONE');
-    expect(detail.history.find((h: any) => h.field === '상태')).toMatchObject({ from: 'TODO', to: 'DONE', reason: '팀 채널에 분석 문서 공유' });
+    expect(detail.history.find((h: any) => h.field === '상태')).toMatchObject({ from: '할 일', to: '완료', reason: '팀 채널에 분석 문서 공유' });
     expect(detail.history.find((h: any) => h.field === '완료일')).toMatchObject({ to: '2026-12-14' });
     home = (await call('GET', '/api/home')).json.data;
     expect(home.counts.dueToday).toBe(0);
@@ -133,7 +133,7 @@ describe('TC-22 partial failure', () => {
     expect(res.status).toBe(200);
     expect(res.json.partial).toBe(true);
     expect(res.json.data.failed).toEqual(['journals']);
-    expect(res.json.data.focus).toHaveLength(1);
+    expect(res.json.data.tasks).toHaveLength(1);
   });
   it('missing calendar consent is reported separately (424) and does not affect other data', async () => {
     const { call } = setup();
@@ -173,12 +173,12 @@ describe('TC-25 search across areas and pages', () => {
     for (let i = 0; i < 230; i++) await notion.createPage(DS.tasks, { [TASK.title]: t('업무 ' + i), [TASK.area]: sel('회사'), [TASK.status]: st('WAITING'), [TASK.priority]: sel('P2') });
     const res = await call('GET', '/api/home?area=' + encodeURIComponent('회사'));
     expect(res.json.partial).toBe(true);
-    expect(res.json.data.counts.waiting).toBe(200);
+    expect(res.json.data.tasks).toHaveLength(200);
     const { call: call2, notion: n2 } = setup({ maxPages: 3 });
     for (let i = 0; i < 230; i++) await n2.createPage(DS.tasks, { [TASK.title]: t('업무 ' + i), [TASK.area]: sel('회사'), [TASK.status]: st('WAITING'), [TASK.priority]: sel('P2') });
     const full = await call2('GET', '/api/home');
     expect(full.json.partial).toBe(false);
-    expect(full.json.data.counts.waiting).toBe(230);
+    expect(full.json.data.tasks).toHaveLength(230);
   });
 });
 
@@ -215,4 +215,137 @@ it('rejects stale deletion and removes confirmed task from home and detail', asy
   expect((await call('DELETE', path, { version: task.version })).status).toBe(200);
   expect((await call('GET', path)).status).toBe(404);
   expect((await call('GET', '/api/home')).json.data.counts.dueToday).toBe(0);
+});
+
+describe('DEV-06 today aggregation through the API', () => {
+  it('counts a task whose follow-up date is today (KST) under 확인 필요, and the view lists it', async () => {
+    // 2026-12-15 09:00 KST
+    const { call, notion } = setup({ now: Date.parse('2026-12-15T00:00:00Z') });
+    await notion.createPage(DS.tasks, {
+      [TASK.title]: t('복귀 개인 면담 — 김준현 부장님'), [TASK.area]: sel('회사'), [TASK.status]: st('TODO'), [TASK.priority]: sel('P2'),
+      [TASK.followUp]: d('2026-12-15'),
+    });
+    const home = (await call('GET', '/api/home')).json.data;
+    expect(home.today).toBe('2026-12-15');
+    expect(home.counts).toMatchObject({ followUp: 1, attention: 1, dueToday: 0 });
+    const list = (await call('GET', '/api/tasks?view=followUp')).json.data;
+    expect(list.map((x: any) => x.title)).toEqual(['복귀 개인 면담 — 김준현 부장님']);
+  });
+  it('just after midnight KST the previous day is already "yesterday"', async () => {
+    const { call, notion } = setup({ now: Date.parse('2026-12-14T15:00:30Z') }); // 2026-12-15 00:00:30 KST
+    await notion.createPage(DS.tasks, { [TASK.title]: t('마감'), [TASK.area]: sel('회사'), [TASK.status]: st('TODO'), [TASK.due]: d('2026-12-14') });
+    expect((await call('GET', '/api/home')).json.data.counts).toMatchObject({ overdue: 1, dueToday: 0 });
+  });
+});
+
+describe('DEV-04 legacy values', () => {
+  it('reads INBOX/HOLD and P0~P4 in the new scheme, keeps the originals, and filters by new status', async () => {
+    const { call, notion } = setup();
+    await notion.createPage(DS.tasks, { [TASK.title]: t('보류 업무'), [TASK.area]: sel('회사'), [TASK.status]: st('HOLD'), [TASK.priority]: sel('P0'), [TASK.waitReason]: r('예산 확정 대기') });
+    await notion.createPage(DS.tasks, { [TASK.title]: t('확인함 업무'), [TASK.area]: sel('회사'), [TASK.status]: st('INBOX'), [TASK.priority]: sel('P4') });
+    const tasks = (await call('GET', '/api/tasks')).json.data; // (home via Bearer is the old-client layout)
+    expect(tasks.find((x: any) => x.title === '보류 업무')).toMatchObject({ status: 'WAITING', priority: 'HIGH', rawStatus: 'HOLD', rawPriority: 'P0', waitReason: '예산 확정 대기' });
+    expect(tasks.find((x: any) => x.title === '확인함 업무')).toMatchObject({ status: 'TODO', priority: 'LOW', rawStatus: 'INBOX' });
+    const waiting = (await call('GET', '/api/tasks?status=WAITING')).json.data;
+    expect(waiting.map((x: any) => x.title)).toEqual(['보류 업무']);
+    // Old bookmark #/tasks?view=waiting still works.
+    expect((await call('GET', '/api/tasks?view=waiting')).json.data.map((x: any) => x.title)).toEqual(['보류 업무']);
+  });
+  it('editing another field never rewrites the stored legacy status/priority; changing it writes an existing option and logs the original', async () => {
+    const { call, notion } = setup();
+    const p = await notion.createPage(DS.tasks, { [TASK.title]: t('보류 업무'), [TASK.area]: sel('회사'), [TASK.status]: st('HOLD'), [TASK.priority]: sel('P0') });
+    let task = (await call('GET', `/api/tasks/${p.id}`)).json.data;
+    task = (await call('PATCH', `/api/tasks/${p.id}`, { version: task.version, changes: { nextAction: '예산 문의' } })).json.data.task;
+    expect(task).toMatchObject({ rawStatus: 'HOLD', rawPriority: 'P0', nextAction: '예산 문의' });
+    task = (await call('PATCH', `/api/tasks/${p.id}`, { version: task.version, changes: { status: 'IN_PROGRESS', priority: 'NORMAL' } })).json.data.task;
+    expect(task).toMatchObject({ status: 'IN_PROGRESS', rawStatus: 'IN_PROGRESS', priority: 'NORMAL', rawPriority: 'P2' });
+    const hist = (await call('GET', `/api/tasks/${p.id}`)).json.data.history;
+    expect(hist.find((h: any) => h.field === '상태')).toMatchObject({ from: '보류', to: '진행 중', reason: '' });
+    expect(hist.find((h: any) => h.field === '우선순위')).toMatchObject({ from: '높음', to: '보통' });
+  });
+  it('returns closed counts per status for the status filter', async () => {
+    const { call, notion } = setup();
+    for (const s of ['DONE', 'DONE', 'CANCELLED', 'TODO']) await notion.createPage(DS.tasks, { [TASK.title]: t(s), [TASK.area]: sel('회사'), [TASK.status]: st(s) });
+    expect((await call('GET', '/api/tasks/counts')).json.data.counts).toEqual({ DONE: 2, CANCELLED: 1 });
+    const closed = (await call('GET', '/api/tasks?status=closed')).json.data;
+    expect(closed).toHaveLength(3);
+  });
+});
+
+describe('DEV-10 session cookie', () => {
+  const login = async (raw: ReturnType<typeof setup>['raw'], origin = ORIGIN) => raw('POST', '/api/auth/session', { body: { credential: 'owner' }, headers: { Origin: origin } });
+  const sid = (res: Response) => /awm_sid=([^;]+)/.exec(res.headers.get('Set-Cookie') ?? '')?.[1] ?? '';
+
+  it('issues an HttpOnly Secure SameSite=Strict cookie and stores only a hash of it', async () => {
+    const { raw, store } = setup();
+    const res = await login(raw);
+    expect(res.status).toBe(200);
+    const c = res.headers.get('Set-Cookie')!;
+    expect(c).toMatch(/HttpOnly/); expect(c).toMatch(/Secure/); expect(c).toMatch(/SameSite=Strict/); expect(c).toMatch(/Path=\/api/);
+    const id = sid(res);
+    expect(id.length).toBeGreaterThan(30);
+    expect(JSON.stringify([...store.map.entries()])).not.toContain(id);
+    const me = await raw('GET', '/api/me', { headers: { Cookie: 'awm_sid=' + id } });
+    expect(me.status).toBe(200);
+    expect(((await me.json()) as any).data.session).toBe(true);
+  });
+  it('old Bearer clients (previous GitHub Pages build) still get the old home layout; cookie clients get the new one', async () => {
+    const { call, raw } = setup();
+    const old = (await call('GET', '/api/home')).json.data;
+    expect(Array.isArray(old.focus) && Array.isArray(old.inProgress) && Array.isArray(old.waiting) && Array.isArray(old.important)).toBe(true);
+    expect(typeof old.counts.urgent).toBe('number');
+    expect(old.tasks.every((t: any) => /^P[0-4]$/.test(t.priority))).toBe(true);
+    const id = sid(await login(raw));
+    const cur = ((await (await raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + id } })).json()) as any).data;
+    expect(cur.focus).toBeUndefined();
+    expect(cur.tasks.every((t: any) => ['HIGH', 'NORMAL', 'LOW'].includes(t.priority))).toBe(true);
+  });
+  it('survives a "reload" (new request with the same cookie) for 30 idle days, then expires', async () => {
+    const { raw, advance } = setup();
+    const id = sid(await login(raw));
+    advance(29 * 86_400_000);
+    const r1 = await raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + id } });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get('Set-Cookie')).toMatch(/Max-Age=2592000/); // rolled forward
+    advance(29 * 86_400_000);
+    expect((await raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + id } })).status).toBe(200);
+    advance(31 * 86_400_000);
+    const gone = await raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + id } });
+    expect(gone.status).toBe(401);
+    expect(gone.headers.get('Set-Cookie')).toMatch(/Max-Age=0/);
+  });
+  it('logout deletes the session server-side; the old cookie no longer works', async () => {
+    const { raw } = setup();
+    const id = sid(await login(raw));
+    const out = await raw('POST', '/api/auth/logout', { headers: { Cookie: 'awm_sid=' + id, Origin: ORIGIN } });
+    expect(out.headers.get('Set-Cookie')).toMatch(/Max-Age=0/);
+    expect((await raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + id } })).status).toBe(401);
+  });
+  it('refuses other accounts, forged cookies, cross-site writes and removed accounts', async () => {
+    const s = setup();
+    expect((await s.raw('POST', '/api/auth/session', { body: { credential: 'stranger' }, headers: { Origin: ORIGIN } })).status).toBe(403);
+    expect((await s.raw('POST', '/api/auth/session', { body: { credential: 'owner' } })).status).toBe(403); // no Origin: login CSRF guard
+    expect((await s.raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + 'x'.repeat(43) } })).status).toBe(401);
+    const id = sid(await login(s.raw));
+    // A cookie-authenticated write without our Origin is refused (CSRF).
+    expect((await s.raw('POST', '/api/tasks', { body: { ...A, key: key() }, headers: { Cookie: 'awm_sid=' + id } })).status).toBe(403);
+    expect((await s.raw('POST', '/api/tasks', { body: { ...A, key: key() }, headers: { Cookie: 'awm_sid=' + id, Origin: ORIGIN } })).status).toBe(201);
+    // Same-origin hosting: the Worker's own origin is accepted without listing it.
+    expect((await s.raw('POST', '/api/tasks', { body: { ...A, key: key(2) }, headers: { Cookie: 'awm_sid=' + id, Origin: 'https://api.test' } })).status).toBe(201);
+    const locked = setup({ allowedSubs: [] });
+    locked.store.map = s.store.map;
+    expect((await locked.raw('GET', '/api/home', { headers: { Cookie: 'awm_sid=' + id } })).status).toBe(403);
+  });
+});
+
+describe('DEV-08 history', () => {
+  it('records deletion in the page body before moving it to trash, without placeholder reasons', async () => {
+    const { call, notion } = setup();
+    const task = (await call('POST', '/api/tasks', { ...A, key: key() })).json.data.task;
+    const v = (await call('PATCH', `/api/tasks/${task.id}`, { version: task.version, reason: '사유 미입력', changes: { assignee: '김대리' } })).json.data.task.version;
+    expect((await call('DELETE', `/api/tasks/${task.id}`, { version: v })).status).toBe(200);
+    const blocks = (await notion.listBlocks(task.id)).results.map((b: any) => b.bulleted_list_item?.rich_text?.[0]?.text?.content ?? '').filter(Boolean);
+    expect(blocks.some((b: string) => b.includes('· 삭제 ·'))).toBe(true);
+    expect(blocks.some((b: string) => b.includes('사유 미입력'))).toBe(false);
+  });
 });

@@ -1,4 +1,4 @@
-import { AREAS, PRIORITIES, STATUSES, type CreateTaskBody, type PatchTaskBody, type TaskInput } from './types.ts';
+import { AREAS, normalizePriority, normalizeStatus, type CreateTaskBody, type PatchTaskBody, type TaskInput } from './types.ts';
 import { isIsoDate } from './dates.ts';
 
 export const TEXT_FIELDS = ['requester', 'assignee', 'doneCriteria', 'nextAction', 'waitReason'] as const;
@@ -25,8 +25,17 @@ export function parseTaskInput(raw: unknown, partial: boolean): TaskInput {
     if (!AREAS.includes(r.area as never)) fail('업무 영역을 선택하세요.');
     out.area = r.area as TaskInput['area'];
   } else if (!partial) fail('업무 영역을 선택하세요.');
-  if ('status' in r) { if (!STATUSES.includes(r.status as never)) fail('상태 값이 올바르지 않습니다.'); out.status = r.status as TaskInput['status']; }
-  if ('priority' in r) { if (!PRIORITIES.includes(r.priority as never)) fail('우선순위 값이 올바르지 않습니다.'); out.priority = r.priority as TaskInput['priority']; }
+  // 이전 체계 값(INBOX, HOLD, P0~P4)도 받아서 새 체계로 바꾼다(기존 클라이언트 하위 호환).
+  if ('status' in r) {
+    const s = typeof r.status === 'string' ? normalizeStatus(r.status) : null;
+    if (!s) fail('상태 값이 올바르지 않습니다.');
+    out.status = s;
+  }
+  if ('priority' in r) {
+    const p = typeof r.priority === 'string' ? normalizePriority(r.priority) : null;
+    if (!p) fail('우선순위 값이 올바르지 않습니다.');
+    out.priority = p;
+  }
   if ('important' in r) { if (typeof r.important !== 'boolean') fail('중요 표시 값이 올바르지 않습니다.'); out.important = r.important; }
   for (const k of TEXT_FIELDS) if (k in r) {
     const v = r[k];
@@ -42,21 +51,26 @@ export function parseTaskInput(raw: unknown, partial: boolean): TaskInput {
   return out;
 }
 
+/** 빠른 등록 기본값: 상태 '할 일', 우선순위 '보통', 중요 아님, 마감일 없음. */
 export function parseCreate(raw: unknown): CreateTaskBody {
   const r = (raw ?? {}) as Record<string, unknown>;
   const key = r.key;
   if (typeof key !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(key)) fail('요청 키가 올바르지 않습니다.');
   const { key: _k, ...rest } = r;
   const input = parseTaskInput(rest, false) as CreateTaskBody;
-  return { status: 'TODO', priority: 'P2', important: false, ...input, key };
+  return { status: 'TODO', priority: 'NORMAL', important: false, ...input, key };
 }
 
+/** 변경 사유는 선택. 완료 처리할 때만 근거가 필수다. */
 export function parsePatch(raw: unknown): PatchTaskBody {
   const r = (raw ?? {}) as Record<string, unknown>;
   if (typeof r.version !== 'string' || !r.version) fail('기대 버전이 없습니다.');
-  if (typeof r.reason !== 'string' || !r.reason.trim() || r.reason.length > MAX_TEXT) fail('변경 사유를 입력하세요.');
+  const reasonRaw = r.reason ?? '';
+  if (typeof reasonRaw !== 'string' || reasonRaw.length > MAX_TEXT) fail(`변경 사유는 ${MAX_TEXT}자 이하입니다.`);
+  // 이전 클라이언트가 보내던 자리표시 문구는 사유 없음으로 본다.
+  const reason = reasonRaw.trim() === '사유 미입력' ? '' : reasonRaw.trim();
   const changes = parseTaskInput(r.changes, true);
   if (!Object.keys(changes).length) fail('변경된 항목이 없습니다.');
-  if (changes.status === 'DONE' && !r.reason.trim()) fail('완료 근거를 입력하세요.');
-  return { version: r.version, reason: r.reason.trim(), changes };
+  if (changes.status === 'DONE' && !reason) fail('완료 근거를 입력하세요.');
+  return { version: r.version, reason, changes };
 }

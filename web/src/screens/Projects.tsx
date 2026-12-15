@@ -1,18 +1,23 @@
 import type { Project, RecordItem, Task } from '@awm/shared';
 import { go, type Route } from '../router.ts';
 import { useApi, useApp } from '../state.tsx';
-import { Empty, ErrorNote, PartialNote, Section, Skeleton, SourceLink, TaskRow } from '../ui.tsx';
+import { Empty, ErrorNote, PartialNote, Section, Skeleton, SourceLink, TaskCard } from '../ui.tsx';
 import { IconBack } from '../icons.tsx';
 import { Progress } from './Today.tsx';
 
 export function Projects({ route }: { route: Route }) {
   const { area } = useApp();
-  const list = useApi<Project[]>(`projects${area ? `?area=${encodeURIComponent(area)}` : ''}`);
+  // All projects once (cached); the area filter is applied here.
+  const all = useApi<Project[]>('projects');
+  const list = { ...all, data: all.data && all.data.filter((p) => !area || p.area === area) };
   const id = route.id;
   return (
     <div className={`split${id ? ' has-detail' : ''}`}>
       <div className="list-pane page">
-        <header className="page-head"><h1>프로젝트</h1></header>
+        <header className="page-head">
+          <button type="button" className="icon-btn back" onClick={() => go('more')} aria-label="더보기로"><IconBack /></button>
+          <h1 className="grow">프로젝트</h1>
+        </header>
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
         {!list.data ? list.loading && <Skeleton rows={4} /> : list.data.length ? (
           <div className="list">
@@ -62,7 +67,7 @@ function ProjectDetail({ id }: { id: string }) {
           </dl>
           {q.partial && <PartialNote what="관련 항목을" />}
           <Section title="진행 업무" count={failed('tasks') ? null : open.length}>
-            {failed('tasks') ? <Empty>업무를 불러오지 못했습니다.</Empty> : open.length ? <div className="list">{open.map((t) => <TaskRow key={t.id} t={t} onOpen={() => go(`tasks/${t.id}`)} />)}</div> : <Empty>진행 중인 업무가 없습니다.</Empty>}
+            {failed('tasks') ? <Empty>업무를 불러오지 못했습니다.</Empty> : open.length ? <div className="list">{open.map((t) => <TaskCard key={t.id} t={t} onOpen={() => go(`tasks/${t.id}`)} />)}</div> : <Empty>진행 중인 업무가 없습니다.</Empty>}
           </Section>
           <RelList title="결정" items={p.decisions} kind="decision" failed={failed('decisions')} />
           <RelList title="지식" items={p.knowledge} kind="knowledge" failed={failed('knowledge')} />

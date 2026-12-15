@@ -1,7 +1,10 @@
-name: Deploy web (GitHub Pages)
+name: Deploy old address redirect (GitHub Pages)
+# The app itself is served by the Worker (see deploy-worker.yml). GitHub Pages only forwards the
+# old address, keeping the #/path, so bookmarks keep working.
 on:
   push:
     branches: [main]
+    paths: [pages/**, .github/workflows/deploy-pages.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,21 +16,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - name: Require configuration
-        run: |
-          test -n "${{ vars.VITE_API_BASE }}" || { echo "Set repository variable VITE_API_BASE (Worker URL)"; exit 1; }
-          test -n "${{ vars.VITE_GOOGLE_CLIENT_ID }}" || { echo "Set repository variable VITE_GOOGLE_CLIENT_ID"; exit 1; }
-      - run: npm ci
-      - run: npm run typecheck && npm test
-      - run: npm run build
+      - name: Fill in the app address
         env:
-          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
-          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
-      - run: npm run check:secrets
+          APP_URL: ${{ vars.APP_URL || 'https://ai-work-manager-api.green4652.workers.dev/' }}
+        run: |
+          case "$APP_URL" in https://*/) ;; *) echo "APP_URL must start with https:// and end with /"; exit 1;; esac
+          mkdir -p out
+          sed "s#__APP_URL__#${APP_URL}#g" pages/index.html > out/index.html
+          cp out/index.html out/404.html
+          ! grep -q __APP_URL__ out/index.html
       - uses: actions/upload-pages-artifact@v3
-        with: { path: web/dist }
+        with: { path: out }
   deploy:
     needs: build
     runs-on: ubuntu-latest

@@ -1,51 +1,76 @@
-import { CLOSED, type HomeData, type Project, type RecordItem, type Task } from './types.ts';
+import { CLOSED, type HomeCounts, type HomeData, type Priority, type Project, type RecordItem, type Status, type Task } from './types.ts';
 import { isOverdue } from './dates.ts';
 
-const rank = (t: Task) => `${t.priority ?? 'P9'}|${t.due ?? '9999'}|${t.title}`;
-export const byPriority = (a: Task, b: Task) => rank(a).localeCompare(rank(b));
+const PRIORITY_RANK: Record<Priority, number> = { HIGH: 0, NORMAL: 1, LOW: 2 };
+/** 중요 → 우선순위 → 마감일(없으면 뒤) → 업무명. */
+export const byPriority = (a: Task, b: Task) =>
+  Number(b.important) - Number(a.important)
+  || PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
+  || (a.due ?? '9999').localeCompare(b.due ?? '9999')
+  || a.title.localeCompare(b.title);
 
-export interface Buckets {
-  open: Task[]; urgent: Task[]; dueToday: Task[]; waiting: Task[]; overdue: Task[];
-  focus: Task[]; important: Task[]; inProgress: Task[];
+export const isOpen = (t: Pick<Task, 'status'>) => !CLOSED.includes(t.status);
+
+/**
+ * 오늘 화면 집계와 업무 목록 필터가 함께 쓰는 단일 조건(DEV-06). 날짜는 모두 KST 기준 YYYY-MM-DD.
+ * - 오늘 마감: 마감일 = 오늘인 미완료 업무
+ * - 확인 필요: 확인 예정일 ≤ 오늘인 미완료 업무
+ * - 기한 초과: 마감일 < 오늘인 미완료 업무
+ * - 중요 업무: 중요 표시된 미완료 업무
+ */
+export const TODAY_VIEWS = {
+  dueToday: '오늘 마감',
+  followUp: '확인 필요',
+  overdue: '기한 초과',
+  important: '중요 업무',
+} as const;
+export type TodayView = keyof typeof TODAY_VIEWS;
+
+/** 목록에서 쓸 수 있는 모든 보기: 오늘 집계 + 오늘 처리 전체 + 우선순위 높음. */
+export const TASK_VIEWS = { ...TODAY_VIEWS, attention: '오늘 처리할 업무', high: '우선순위 높음' } as const;
+export type TaskView = keyof typeof TASK_VIEWS;
+/** 이전 주소(#/tasks?view=urgent 등)를 새 보기로 연결. */
+export const LEGACY_VIEWS: Record<string, TaskView | { status: Status }> = { urgent: 'high', waiting: { status: 'WAITING' } };
+
+export function matchesView(t: Task, view: TaskView, today: string): boolean {
+  if (!isOpen(t)) return false;
+  const day = (d: string | null) => d?.slice(0, 10) ?? null;
+  switch (view) {
+    case 'dueToday': return day(t.due) === today;
+    case 'followUp': { const f = day(t.followUp); return !!f && f <= today; }
+    case 'overdue': return isOverdue(t.due, t.status, today);
+    case 'important': return t.important;
+    case 'high': return t.priority === 'HIGH';
+    case 'attention': return (['dueToday', 'followUp', 'overdue', 'important'] as const).some((v) => matchesView(t, v, today));
+  }
 }
 
-/** Single source of truth for the home aggregation (used by Worker and UI filters). */
-export function bucketTasks(tasks: Task[], today: string): Buckets {
-  const open = tasks.filter((t) => !CLOSED.includes(t.status)).sort(byPriority);
-  const urgent = open.filter((t) => t.priority === 'P0');
-  const actionable = open.filter((t) => !['INBOX', 'WAITING', 'HOLD'].includes(t.status) && t.priority !== 'P4');
-  // 핵심 업무 최대 3개. P0는 3개를 넘어도 모두 보인다.
-  const focus = [...urgent, ...actionable.filter((t) => t.priority !== 'P0')].slice(0, Math.max(3, urgent.length));
-  return {
-    open,
-    urgent,
-    dueToday: open.filter((t) => t.due?.slice(0, 10) === today),
-    waiting: open.filter((t) => t.status === 'WAITING'),
-    overdue: open.filter((t) => isOverdue(t.due, t.status, today)),
-    focus,
-    important: open.filter((t) => t.important),
-    inProgress: open.filter((t) => t.status === 'IN_PROGRESS'),
-  };
+export function applyView(tasks: Task[], view: TaskView, today: string): Task[] {
+  return tasks.filter((t) => matchesView(t, view, today)).sort(byPriority);
+}
+
+export function countToday(tasks: Task[], today: string): HomeCounts {
+  const open = tasks.filter(isOpen);
+  const n = (v: TaskView) => open.filter((t) => matchesView(t, v, today)).length;
+  // attention은 여러 조건에 동시에 해당하는 업무를 한 번만 센다.
+  return { dueToday: n('dueToday'), followUp: n('followUp'), overdue: n('overdue'), important: n('important'), attention: n('attention') };
 }
 
 export function buildHome(tasks: Task[], projects: Project[], journals: RecordItem[], today: string): HomeData {
-  const b = bucketTasks(tasks, today);
+  const open = tasks.filter(isOpen).sort(byPriority);
   return {
     today,
-    counts: { urgent: b.urgent.length, dueToday: b.dueToday.length, waiting: b.waiting.length, overdue: b.overdue.length },
-    focus: b.focus,
-    important: b.important,
-    inProgress: b.inProgress,
-    waiting: b.waiting,
+    tasks: open,
+    counts: countToday(open, today),
     projects: projects.filter((p) => p.status !== '종료'),
-    journals: [...journals].sort((a, z) => (z.date ?? '').localeCompare(a.date ?? '')).slice(0, 5),
+    journals: [...journals].sort((a, z) => (z.date ?? '').localeCompare(a.date ?? '')),
     failed: [],
   };
 }
 
-export const HOME_FILTERS = { urgent: '긴급', dueToday: '오늘 마감', waiting: '회신 대기', overdue: '지연' } as const;
-export type HomeFilter = keyof typeof HOME_FILTERS;
-export function applyHomeFilter(tasks: Task[], f: HomeFilter, today: string): Task[] {
-  return bucketTasks(tasks, today)[f];
+/** 상태별 미완료 업무 건수. */
+export function countByStatus(tasks: Task[]): Partial<Record<Status, number>> {
+  const out: Partial<Record<Status, number>> = {};
+  for (const t of tasks) out[t.status] = (out[t.status] ?? 0) + 1;
+  return out;
 }
-

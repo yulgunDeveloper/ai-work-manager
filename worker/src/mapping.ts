@@ -1,6 +1,6 @@
 import {
-  AREAS, CAL_SYNC, PRIORITIES, STATUSES, isOverdue, kstDate,
-  type Area, type HistoryEntry, type Project, type RecordItem, type RecordKind, type Task, type TaskInput,
+  AREAS, CAL_SYNC, LEGACY_STATUS_LABEL, PRIORITY_LABEL, PRIORITY_STORE, STATUS_LABEL, isOverdue, kstDate, normalizePriority, normalizeStatus,
+  type Area, type Priority, type Status, type HistoryEntry, type Project, type RecordItem, type RecordKind, type Task, type TaskInput,
 } from '@awm/shared';
 import type { NotionBlock, NotionPage } from './notion.ts';
 import { HISTORY_MARK, PROJECT, RECORDS, TASK } from './schema.ts';
@@ -42,14 +42,17 @@ function fingerprint(s: string): string {
 
 export function toTask(page: NotionPage, today = kstDate()): Task {
   const p = page.properties;
-  const status = oneOf(STATUSES, text(p[TASK.status])) ?? 'INBOX';
+  const rawStatus = text(p[TASK.status]);
+  const rawPriority = text(p[TASK.priority]);
+  // 이전 7단계·5단계 값은 새 체계로 읽는다. 알 수 없는 값은 '할 일'·'보통'으로 보되 원본은 raw*에 남긴다.
+  const status = normalizeStatus(rawStatus) ?? 'TODO';
   const t: Omit<Task, 'version'> = {
     id: page.id,
     ref: text(p[TASK.ref]) || null,
     title: text(p[TASK.title]) || '(제목 없음)',
     area: oneOf(AREAS, text(p[TASK.area])),
     status,
-    priority: oneOf(PRIORITIES, text(p[TASK.priority])),
+    priority: normalizePriority(rawPriority) ?? 'NORMAL',
     important: !!p[TASK.important]?.checkbox,
     requester: text(p[TASK.requester]),
     assignee: text(p[TASK.assignee]),
@@ -64,6 +67,8 @@ export function toTask(page: NotionPage, today = kstDate()): Task {
     doneOn: date(p[TASK.doneOn]),
     projectIds: rel(p[TASK.project]),
     overdue: false,
+    rawStatus,
+    rawPriority,
     url: page.url,
   };
   t.overdue = isOverdue(t.due, status, today);
@@ -162,7 +167,7 @@ export function taskProps(input: TaskInput & { doneOn?: string | null; calSync?:
   if (input.title !== undefined) out[TASK.title] = { title: [{ type: 'text', text: { content: input.title } }] };
   if (input.area !== undefined) out[TASK.area] = { select: { name: input.area } };
   if (input.status !== undefined) out[TASK.status] = { status: { name: input.status } };
-  if (input.priority !== undefined) out[TASK.priority] = { select: { name: input.priority } };
+  if (input.priority !== undefined) out[TASK.priority] = { select: { name: PRIORITY_STORE[input.priority] } };
   if (input.important !== undefined) out[TASK.important] = { checkbox: input.important };
   for (const k of ['requester', 'assignee', 'doneCriteria', 'nextAction', 'waitReason'] as const)
     if (input[k] !== undefined) out[TASK[k]] = rt(input[k] as string);
@@ -173,9 +178,12 @@ export function taskProps(input: TaskInput & { doneOn?: string | null; calSync?:
   return out;
 }
 
+/** 이력에 남길 사람이 읽는 값. 상태·우선순위는 이전 체계 원본 값도 함께 해석한다. */
 export function displayValue(k: keyof TaskInput, v: unknown): string {
   if (v === undefined || v === null || v === '') return '';
   if (k === 'important') return v ? '중요' : '일반';
+  if (k === 'status') return STATUS_LABEL[v as Status] ?? LEGACY_STATUS_LABEL[v as string] ?? String(v);
+  if (k === 'priority') return PRIORITY_LABEL[(normalizePriority(String(v)) ?? '') as Priority] ?? String(v);
   return String(v);
 }
 

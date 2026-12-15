@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { bucketTasks, isOverdue, kstDate, parseCreate, parsePatch, type Task } from '../src/index.ts';
+import {
+  applyView, countToday, formatKst, historyReason, isMajorHistory, isOverdue, kstDate, matchesView, normalizePriority, normalizeStatus,
+  parseCreate, parsePatch, type Task,
+} from '../src/index.ts';
 
 const task = (o: Partial<Task>): Task => ({
-  id: Math.random().toString(36), ref: null, title: 't', area: '회사', status: 'TODO', priority: 'P2', important: false,
+  id: Math.random().toString(36), ref: null, title: 't', area: '회사', status: 'TODO', priority: 'NORMAL', important: false,
   requester: '', assignee: '', doneCriteria: '', nextAction: '', waitReason: '', calendarId: '', calSync: null,
-  requestedOn: null, due: null, followUp: null, doneOn: null, projectIds: [], overdue: false, version: 'v', url: '', ...o,
+  requestedOn: null, due: null, followUp: null, doneOn: null, projectIds: [], overdue: false, rawStatus: 'TODO', rawPriority: 'P2',
+  version: 'v', url: '', ...o,
 });
 
 describe('dates', () => {
@@ -18,43 +22,86 @@ describe('dates', () => {
     expect(isOverdue('2026-12-18', 'DONE', '2026-12-19')).toBe(false);
     expect(isOverdue(null, 'TODO', '2026-12-19')).toBe(false);
   });
+  it('formats history timestamps in KST', () => {
+    expect(formatKst('2026-12-14T15:30:00.000Z')).toBe('2026-12-15 00:30');
+    expect(formatKst('2026-12-14')).toBe('2026-12-14');
+  });
 });
 
-describe('home buckets', () => {
-  it('shows max 3 focus tasks but every P0', () => {
-    const p0s = [1, 2, 3, 4].map((i) => task({ priority: 'P0', title: 'p0-' + i }));
-    const b = bucketTasks([...p0s, task({ priority: 'P1' })], '2026-12-14');
-    expect(b.focus).toHaveLength(4);
-    expect(b.focus.every((t) => t.priority === 'P0')).toBe(true);
-    const b2 = bucketTasks([task({ priority: 'P1' }), task({}), task({}), task({}), task({ status: 'INBOX' })], '2026-12-14');
-    expect(b2.focus).toHaveLength(3);
-    expect(b2.focus.some((t) => t.status === 'INBOX')).toBe(false);
+describe('DEV-04 status / priority mapping', () => {
+  it('maps the 7 legacy statuses onto 5', () => {
+    expect(['INBOX', 'TODO', 'IN_PROGRESS', 'WAITING', 'HOLD', 'DONE', 'CANCELLED'].map(normalizeStatus))
+      .toEqual(['TODO', 'TODO', 'IN_PROGRESS', 'WAITING', 'WAITING', 'DONE', 'CANCELLED']);
+    expect(normalizeStatus('???')).toBeNull();
   });
-  it('separates overdue from follow-up dates and hides closed tasks', () => {
-    const b = bucketTasks([
-      task({ due: '2026-12-10' }), task({ status: 'WAITING', followUp: '2026-12-10' }),
-      task({ status: 'DONE', due: '2026-12-01' }), task({ due: '2026-12-14' }),
-    ], '2026-12-14');
-    expect(b.overdue).toHaveLength(1);
-    expect(b.waiting).toHaveLength(1);
-    expect(b.dueToday).toHaveLength(1);
-    expect(b.open).toHaveLength(3);
+  it('maps P0~P4 onto 높음/보통/낮음', () => {
+    expect(['P0', 'P1', 'P2', 'P3', 'P4'].map(normalizePriority)).toEqual(['HIGH', 'HIGH', 'NORMAL', 'LOW', 'LOW']);
+  });
+});
+
+describe('DEV-06 today aggregation (KST)', () => {
+  const today = '2026-12-15';
+  it('includes a task whose follow-up date is today (김준현 부장님 면담)', () => {
+    const t = task({ title: '복귀 개인 면담 — 김준현 부장님', followUp: '2026-12-15', status: 'TODO' });
+    expect(matchesView(t, 'followUp', today)).toBe(true);
+    expect(countToday([t], today)).toMatchObject({ followUp: 1, attention: 1 });
+    expect(applyView([t], 'followUp', today)).toHaveLength(1);
+  });
+  it('includes past follow-ups, excludes future ones and closed tasks', () => {
+    const tasks = [
+      task({ followUp: '2026-12-10' }), task({ followUp: '2026-12-16' }),
+      task({ followUp: '2026-12-15', status: 'DONE' }), task({ followUp: '2026-12-14', status: 'CANCELLED' }),
+    ];
+    expect(applyView(tasks, 'followUp', today)).toHaveLength(1);
+  });
+  it('separates due today, overdue and important; counts each task once in the total', () => {
+    const both = task({ due: '2026-12-15', followUp: '2026-12-15', important: true });
+    const tasks = [both, task({ due: '2026-12-01' }), task({ due: '2026-12-20' }), task({ due: '2026-12-01', status: 'DONE' })];
+    expect(countToday(tasks, today)).toEqual({ dueToday: 1, followUp: 1, overdue: 1, important: 1, attention: 2 });
+  });
+  it('summary numbers equal the filtered list lengths', () => {
+    const tasks = Array.from({ length: 40 }, (_, i) => task({
+      due: i % 3 ? `2026-12-${String(10 + (i % 10)).padStart(2, '0')}` : null,
+      followUp: i % 4 ? `2026-12-${String(12 + (i % 6)).padStart(2, '0')}` : null,
+      important: i % 5 === 0, status: (['TODO', 'IN_PROGRESS', 'WAITING', 'DONE'] as const)[i % 4],
+    }));
+    const c = countToday(tasks, today);
+    for (const v of ['dueToday', 'followUp', 'overdue', 'important', 'attention'] as const) expect(applyView(tasks, v, today)).toHaveLength(c[v]);
+  });
+});
+
+describe('DEV-08 history display', () => {
+  it('treats status/date/assignee/priority changes as major, wording edits as minor', () => {
+    expect(isMajorHistory({ field: '상태' })).toBe(true);
+    expect(isMajorHistory({ field: '확인 예정일' })).toBe(true);
+    expect(isMajorHistory({ field: '업무명' })).toBe(false);
+    expect(isMajorHistory({ field: '다음 행동' })).toBe(false);
+  });
+  it('hides the old "사유 미입력" placeholder', () => {
+    expect(historyReason({ reason: '사유 미입력' })).toBe('');
+    expect(historyReason({ reason: '팀장 요청' })).toBe('팀장 요청');
   });
 });
 
 describe('validation', () => {
-  it('defaults new tasks to TODO / P2 and requires title + area', () => {
-    expect(parseCreate({ key: 'abcdefgh-1', title: ' 제목 ', area: '회사' })).toMatchObject({ title: '제목', status: 'TODO', priority: 'P2' });
+  it('defaults new tasks to 할 일 / 보통 / 중요 아님 and requires title + area', () => {
+    expect(parseCreate({ key: 'abcdefgh-1', title: ' 제목 ', area: '회사' })).toMatchObject({ title: '제목', status: 'TODO', priority: 'NORMAL', important: false });
     expect(() => parseCreate({ key: 'abcdefgh-1', title: '', area: '회사' })).toThrow();
     expect(() => parseCreate({ key: 'abcdefgh-1', title: 'x' })).toThrow();
     expect(() => parseCreate({ key: 'x', title: 'x', area: '회사' })).toThrow();
     expect(() => parseCreate({ key: 'abcdefgh-1', title: 'x', area: '회사', due: '2026-02-30' })).toThrow();
     expect(() => parseCreate({ key: 'abcdefgh-1', title: 'x', area: '회사', evil: 1 })).toThrow();
   });
-  it('requires a reason and expected version for edits', () => {
+  it('accepts legacy status/priority values from older clients', () => {
+    expect(parseCreate({ key: 'abcdefgh-1', title: 'x', area: '회사', status: 'INBOX', priority: 'P0' })).toMatchObject({ status: 'TODO', priority: 'HIGH' });
+    expect(parsePatch({ version: 'v', reason: '', changes: { status: 'HOLD' } }).changes.status).toBe('WAITING');
+  });
+  it('makes the reason optional except for completion; requires expected version', () => {
     expect(() => parsePatch({ version: 'v', reason: '', changes: { status: 'DONE' } })).toThrow();
     expect(() => parsePatch({ reason: 'r', changes: { status: 'DONE' } })).toThrow();
     expect(() => parsePatch({ version: 'v', reason: 'r', changes: {} })).toThrow();
+    expect(parsePatch({ version: 'v', changes: { due: '2026-12-20' } }).reason).toBe('');
+    expect(parsePatch({ version: 'v', reason: '사유 미입력', changes: { due: '2026-12-20' } }).reason).toBe('');
     expect(parsePatch({ version: 'v', reason: '공유 완료', changes: { status: 'DONE' } }).changes.status).toBe('DONE');
   });
 });

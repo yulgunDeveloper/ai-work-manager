@@ -1,78 +1,121 @@
-import { useEffect, useState } from 'react';
-import { HOME_FILTERS, STATUS_LABEL, type HomeFilter, type Status, type Task } from '@awm/shared';
+import { useState } from 'react';
+import {
+  LEGACY_VIEWS, STATUS_LABEL, TASK_VIEWS, applyView, byPriority, countByStatus, isOpen, kstDate, normalizeStatus,
+  type Status, type Task, type TaskView,
+} from '@awm/shared';
 import { api, ApiError } from '../api.ts';
 import { go, type Route } from '../router.ts';
-import { useApi, useApp } from '../state.tsx';
-import { Empty, ErrorNote, PartialNote, Skeleton, TaskRow } from '../ui.tsx';
+import { useApi, useApp, useHome } from '../state.tsx';
+import { Empty, ErrorNote, PartialNote, Skeleton, TaskCard } from '../ui.tsx';
 import { IconClose, IconPlus } from '../icons.tsx';
 import { TaskDetail } from './TaskDetail.tsx';
-import { TaskForm } from './TaskForm.tsx';
+import { QuickAdd } from './QuickAdd.tsx';
 
-const TABS: (Status | '')[] = ['', 'INBOX', 'TODO', 'IN_PROGRESS', 'WAITING', 'HOLD', 'DONE', 'CANCELLED'];
-const VIEWS = Object.keys(HOME_FILTERS) as HomeFilter[];
+/** 상태 필터 (DEV-03): 미완료 · 전체 · 5개 상태. Wraps onto new lines instead of scrolling sideways. */
+type Filter = 'open' | 'all' | Status;
+const FILTERS: Filter[] = ['open', 'all', 'TODO', 'IN_PROGRESS', 'WAITING', 'DONE', 'CANCELLED'];
+const FILTER_LABEL = (f: Filter) => (f === 'open' ? '미완료' : f === 'all' ? '전체' : STATUS_LABEL[f]);
+
+function parseFilter(q: URLSearchParams): { filter: Filter; view: TaskView | null } {
+  let view = q.get('view');
+  let status = q.get('status');
+  const legacy = view ? LEGACY_VIEWS[view] : undefined; // old bookmarks: ?view=urgent|waiting
+  if (legacy) { if (typeof legacy === 'string') view = legacy; else { view = null; status = legacy.status; } }
+  if (view && view in TASK_VIEWS) return { filter: 'open', view: view as TaskView };
+  if (status === 'all' || status === 'open') return { filter: status, view: null };
+  const s = status ? normalizeStatus(status) : null; // INBOX/HOLD → 할 일/대기
+  return { filter: s ?? 'open', view: null };
+}
 
 export function Tasks({ route }: { route: Route }) {
   const { area } = useApp();
-  const view = VIEWS.includes(route.query.get('view') as HomeFilter) ? (route.query.get('view') as HomeFilter) : null;
-  const status = (TABS.includes(route.query.get('status') as Status) ? route.query.get('status') : '') as Status | '';
-  const qs = new URLSearchParams();
-  if (area) qs.set('area', area);
-  if (view) qs.set('view', view); else if (status) qs.set('status', status);
-  const path = `tasks?${qs}`;
-  const list = useApi<Task[]>(path);
-  const [more, setMore] = useState<{ items: Task[]; cursor: string | null; error: ApiError | null; loading: boolean }>({ items: [], cursor: null, error: null, loading: false });
-  useEffect(() => setMore({ items: [], cursor: null, error: null, loading: false }), [path, list.fetchedAt]);
-  const cursor = more.cursor ?? list.nextCursor;
-  const items = [...(list.data ?? []), ...more.items];
+  const { filter, view } = parseFilter(route.query);
+  const today = kstDate();
+  const home = useHome();
+  const open = home.data ? home.data.tasks.filter((t) => isOpen(t) && (!area || t.area === area)) : null;
+  const areaQs = area ? `&area=${encodeURIComponent(area)}` : '';
+  const closedStatus = filter === 'DONE' || filter === 'CANCELLED' ? filter : filter === 'all' ? 'closed' : null;
+  const closed = useApi<Task[]>(closedStatus ? `tasks?status=${closedStatus}${areaQs}` : null);
+  const counts = useApi<{ counts: Record<string, number>; byArea: Record<string, Record<string, number>> }>('tasks/counts', { staleMs: 5 * 60_000 });
+  const [more, setMore] = useState<{ key: string; items: Task[]; cursor: string | null; error: ApiError | null; loading: boolean }>({ key: '', items: [], cursor: null, error: null, loading: false });
+  const listKey = `${closedStatus}|${area}|${closed.fetchedAt}`;
+  const extra = more.key === listKey ? more : { key: listKey, items: [], cursor: null, error: null, loading: false };
+  const cursor = extra.cursor ?? closed.nextCursor;
 
   async function loadMore() {
-    if (!cursor) return;
-    setMore((m) => ({ ...m, loading: true, error: null }));
+    if (!cursor || !closedStatus) return;
+    setMore({ ...extra, loading: true, error: null });
     try {
-      const r = await api<Task[]>(`${path}&cursor=${encodeURIComponent(cursor)}`);
-      setMore((m) => ({ items: [...m.items, ...r.data], cursor: r.nextCursor, error: null, loading: false }));
-    } catch (e) { setMore((m) => ({ ...m, error: e as ApiError, loading: false })); }
+      const r = await api<Task[]>(`tasks?status=${closedStatus}${areaQs}&cursor=${encodeURIComponent(cursor)}`);
+      setMore({ key: listKey, items: [...extra.items, ...r.data], cursor: r.nextCursor, error: null, loading: false });
+    } catch (e) { setMore({ ...extra, error: e as ApiError, loading: false }); }
   }
 
-  const keep = (extra = '') => { const q = new URLSearchParams(route.query); return `${q.toString() ? '?' + q : ''}${extra}`; };
+  // Counts per filter.
+  const openBy = open ? countByStatus(open) : null;
+  const closedBy = counts.data ? (area ? counts.data.byArea[area] ?? { DONE: 0, CANCELLED: 0 } : counts.data.counts) : null;
+  const countOf = (f: Filter): number | null => {
+    if (f === 'open') return open ? open.length : null;
+    if (f === 'DONE' || f === 'CANCELLED') return closedBy ? closedBy[f] ?? 0 : null;
+    if (f === 'all') return open && closedBy ? open.length + (closedBy.DONE ?? 0) + (closedBy.CANCELLED ?? 0) : null;
+    return openBy ? openBy[f] ?? 0 : null;
+  };
+
+  let items: Task[] | null;
+  if (view) items = open && applyView(open, view, today);
+  else if (filter === 'open') items = open && [...open].sort(byPriority);
+  else if (filter === 'DONE' || filter === 'CANCELLED') items = closed.data && [...closed.data, ...extra.items];
+  else if (filter === 'all') items = open && closed.data ? [...[...open].sort(byPriority), ...closed.data, ...extra.items] : null;
+  else items = open && open.filter((t) => t.status === filter).sort(byPriority);
+  const source = closedStatus ? closed : home;
+  const loading = !items && (source.loading || home.loading);
+
+  const keep = () => { const q = new URLSearchParams(route.query); return q.toString() ? '?' + q : ''; };
   const id = route.id;
-  const hasDetail = !!id;
 
   return (
-    <div className={`split${hasDetail ? ' has-detail' : ''}`}>
+    <div className={`split${id ? ' has-detail' : ''}`}>
       <div className="list-pane page">
         <header className="page-head">
           <h1>업무</h1>
-          <button type="button" className="btn btn-primary" onClick={() => go(`tasks/new${keep()}`)}><IconPlus size={18} />업무 추가</button>
+          <button type="button" className="btn" onClick={() => go(`tasks/new${keep()}`)}><IconPlus size={18} />상세 등록</button>
         </header>
+        {id !== 'new' && <QuickAdd />}
         {view ? (
-          <div className="chips"><span className="chip chip-on">{HOME_FILTERS[view]}
-            <button type="button" aria-label="필터 해제" onClick={() => go('tasks')}><IconClose size={14} /></button></span></div>
+          <div className="chips"><span className="chip chip-on">{TASK_VIEWS[view]} {items ? items.length : ''}건
+            <button type="button" aria-label="보기 해제" onClick={() => go('tasks')}><IconClose size={14} /></button></span></div>
         ) : (
-          <div className="tabs" role="tablist" aria-label="상태">
-            {TABS.map((s) => (
-              <button key={s || 'all'} type="button" role="tab" aria-selected={status === s} className={status === s ? 'on' : ''}
-                onClick={() => go(s ? `tasks?status=${s}` : 'tasks')}>{s ? STATUS_LABEL[s] : '진행 중인 전체'}</button>
-            ))}
+          <div className="filters" role="group" aria-label="상태 필터">
+            {FILTERS.map((f) => {
+              const n = countOf(f);
+              const on = filter === f;
+              return (
+                <button key={f} type="button" aria-pressed={on} className={`filter${on ? ' on' : ''}`}
+                  onClick={() => go(f === 'open' ? 'tasks' : `tasks?status=${f}`)}>
+                  {on && <span aria-hidden="true">✓ </span>}{FILTER_LABEL(f)}{n != null && <span className="filter-n">{n}</span>}
+                </button>
+              );
+            })}
           </div>
         )}
-        {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
-        {list.partial && <PartialNote what="업무를" />}
-        {!list.data && list.loading ? <Skeleton rows={5} /> : list.data && (
+        {home.error && !closedStatus && <ErrorNote error={home.error} onRetry={home.reload} stale={home.data ? home.fetchedAt?.slice(11, 16) : null} />}
+        {closed.error && closedStatus && <ErrorNote error={closed.error} onRetry={closed.reload} />}
+        {home.partial && <PartialNote what="업무를" />}
+        {loading ? <Skeleton rows={5} /> : items && (
           items.length ? (
             <div className="list">
-              {items.map((t) => <TaskRow key={t.id} t={t} active={t.id === id} showArea={!area} onOpen={() => go(`tasks/${t.id}${keep()}`)} />)}
+              {items.map((t) => <TaskCard key={t.id} t={t} active={t.id === id} showArea={!area} onOpen={() => go(`tasks/${t.id}${keep()}`)} />)}
             </div>
-          ) : <Empty>{view ? `${HOME_FILTERS[view]} 업무가 없습니다.` : '해당하는 업무가 없습니다.'}</Empty>
+          ) : <Empty>{view ? `${TASK_VIEWS[view]} 업무가 없습니다.` : `${FILTER_LABEL(filter)} 업무가 없습니다.`}</Empty>
         )}
-        {more.error && <ErrorNote error={more.error} onRetry={loadMore} compact />}
-        {cursor && <button type="button" className="btn btn-block" onClick={loadMore} disabled={more.loading}>{more.loading ? '불러오는 중…' : '더 보기'}</button>}
+        {extra.error && <ErrorNote error={extra.error} onRetry={loadMore} compact />}
+        {closedStatus && cursor && <button type="button" className="btn btn-block" onClick={loadMore} disabled={extra.loading}>{extra.loading ? '불러오는 중…' : '더 보기'}</button>}
       </div>
-      {hasDetail && (
+      {id && (
         <div className="detail-pane">
           {id === 'new'
-            ? <TaskForm key="new" onClose={() => go(`tasks${keep()}`)} />
-            : <TaskDetail key={id} id={id!} onClose={() => go(`tasks${keep()}`)} />}
+            ? <QuickAdd key="new" variant="panel" startDetailed onClose={() => go(`tasks${keep()}`)} onCreated={(t) => go(`tasks/${t.id}${keep()}`, true)} />
+            : <TaskDetail key={id} id={id} onClose={() => go(`tasks${keep()}`)} />}
         </div>
       )}
     </div>

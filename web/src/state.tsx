@@ -1,20 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Area } from '@awm/shared';
-import { api, ApiError, getSession, setSession } from './api.ts';
+import { byPriority, countToday, isOpen, type Area, type HomeData, type Task } from '@awm/shared';
+import { api, setCalendarToken, getCalendarToken } from './api.ts';
 import { requestCalendar, revokeCalendar, signOutGoogle } from './google.ts';
-import { clearCalendar, clearLogin, loadCalendar, saveCalendar } from './persist.ts';
-
-/** Fired when the Google ID token was silently renewed. */
-export const TOKEN_REFRESHED = 'awm:token-refreshed';
+import { clearCalendar, loadCalendar, loadPrefs, saveCalendar, savePrefs } from './persist.ts';
+import { clearQueries, forEachQuery, invalidate, invalidatePrefix, revalidateVisible, useQuery, type Loaded } from './query.ts';
 
 type CalState = 'off' | 'connecting' | 'on' | 'denied';
 interface Ctx {
   name: string;
+  /** Area filter for all screens (filtering happens in the browser on cached data). */
   area: Area | '';
   setArea: (a: Area | '') => void;
-  tick: number;
+  /** Default area for quick add (DEV-09), chosen on 더보기. */
+  defaultArea: Area | '';
+  setDefaultArea: (a: Area | '') => void;
+  /** Manual refresh: re-fetch what is on screen, keep showing the current data meanwhile. */
   refresh: () => void;
-  /** Bump after a successful write: only the views that depend on tasks reload. */
   calendar: CalState;
   connectCalendar: () => Promise<void>;
   disconnectCalendar: () => void;
@@ -25,19 +26,20 @@ const AppCtx = createContext<Ctx>(null as never);
 export const useApp = () => useContext(AppCtx);
 
 export function AppProvider(props: { name: string; onLogout: () => void; children: ReactNode }) {
-  const [area, setArea] = useState<Area | ''>('');
-  const [tick, setTick] = useState(0);
+  const [area, setAreaState] = useState<Area | ''>(() => loadPrefs().areaFilter);
+  const [defaultArea, setDefaultAreaState] = useState<Area | ''>(() => loadPrefs().defaultArea);
   const [calendar, setCalendar] = useState<CalState>('off');
   const [toastMsg, setToast] = useState<{ msg: string; tone: 'ok' | 'warn'; id: number } | null>(null);
-  const last = useRef(Date.now());
-  const refresh = useCallback(() => { last.current = Date.now(); setTick((t) => t + 1); }, []);
+  const setArea = useCallback((a: Area | '') => { setAreaState(a); savePrefs({ areaFilter: a }); }, []);
+  const setDefaultArea = useCallback((a: Area | '') => { setDefaultAreaState(a); savePrefs({ defaultArea: a }); }, []);
+  const refresh = useCallback(() => invalidate(), []);
 
-  // Refresh on returning to the tab (no background polling).
+  // Returning to the tab after a while refreshes what is on screen (no background polling).
   useEffect(() => {
-    const on = () => { if (!document.hidden && Date.now() - last.current > 30_000) refresh(); };
+    const on = () => { if (!document.hidden) revalidateVisible(60_000); };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
-  }, [refresh]);
+  }, []);
 
   const toast = useCallback((msg: string, tone: 'ok' | 'warn' = 'ok') => setToast({ msg, tone, id: Date.now() }), []);
   useEffect(() => {
@@ -46,22 +48,16 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // 로그인 토큰이 조용히 갱신되면 화면 데이터를 다시 불러온다.
-  useEffect(() => {
-    window.addEventListener(TOKEN_REFRESHED, refresh);
-    return () => window.removeEventListener(TOKEN_REFRESHED, refresh);
-  }, [refresh]);
-
-  // 캘린더 토큰(1시간)을 저장해 두고, 만료되면 다음 클릭 때 자동으로 다시 연결한다(이미 허용한 권한이라 바로 닫힘).
+  // Calendar read token (1 h). Kept in sessionStorage so a reload keeps it; after it expires (or a new tab),
+  // the next tap silently reconnects because the permission was already granted.
   const calTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const autoReconnect = useRef<(() => void) | null>(null);
+  const armAutoReconnect = useRef(() => {});
   const applyCalendarToken = useCallback((token: string, expiresAt: number) => {
-    const s = getSession();
-    if (s) s.calendarToken = token;
+    setCalendarToken(token);
     clearTimeout(calTimer.current);
     calTimer.current = setTimeout(() => {
-      const cur = getSession();
-      if (cur?.calendarToken === token) { cur.calendarToken = null; setCalendar('off'); armAutoReconnect.current(); }
+      if (getCalendarToken() === token) { setCalendarToken(null); setCalendar('off'); armAutoReconnect.current(); }
     }, Math.max(expiresAt - Date.now() - 60_000, 0));
     setCalendar('on');
   }, []);
@@ -71,86 +67,91 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
     try {
       const { token, expiresIn } = await requestCalendar();
       const expiresAt = Date.now() + expiresIn * 1000;
-      saveCalendar(token, expiresAt, true);
+      saveCalendar(token, expiresAt);
       applyCalendarToken(token, expiresAt);
-      refresh();
+      invalidatePrefix('calendar');
     } catch {
       setCalendar('denied');
     }
-  }, [refresh, applyCalendarToken]);
+  }, [applyCalendarToken]);
 
-  const armAutoReconnect = useRef(() => {});
   armAutoReconnect.current = () => {
     if (autoReconnect.current) return;
-    const once = () => { disarm(); connectCalendar(); };
+    const once = () => { disarm(); void connectCalendar(); };
     const disarm = () => { document.removeEventListener('pointerdown', once, true); autoReconnect.current = null; };
     document.addEventListener('pointerdown', once, true);
     autoReconnect.current = disarm;
   };
 
-  // 다시 열었을 때 저장된 캘린더 연결 복원.
   useEffect(() => {
     const stored = loadCalendar();
-    if (!stored?.wanted) return;
-    if (stored.token && stored.expiresAt - Date.now() > 60_000) applyCalendarToken(stored.token, stored.expiresAt);
+    if (!stored.wanted) return;
+    if (stored.token && stored.token.expiresAt - Date.now() > 60_000) applyCalendarToken(stored.token.token, stored.token.expiresAt);
     else armAutoReconnect.current();
     return () => { clearTimeout(calTimer.current); autoReconnect.current?.(); };
   }, [applyCalendarToken]);
 
   const disconnectCalendar = useCallback(() => {
-    const s = getSession();
-    if (s?.calendarToken) revokeCalendar(s.calendarToken);
-    if (s) s.calendarToken = null;
+    const t = getCalendarToken();
+    if (t) revokeCalendar(t);
+    setCalendarToken(null);
     clearTimeout(calTimer.current);
     autoReconnect.current?.();
     clearCalendar();
     setCalendar('off');
   }, []);
 
-  const logout = useCallback(() => {
-    const s = getSession();
-    if (s?.calendarToken) revokeCalendar(s.calendarToken);
+  const logout = useCallback(async () => {
+    const t = getCalendarToken();
+    if (t) revokeCalendar(t);
+    setCalendarToken(null);
     clearTimeout(calTimer.current);
     autoReconnect.current?.();
-    clearLogin();
+    clearCalendar();
+    try { await api('auth/logout', { method: 'POST' }); } catch { /* cookie is cleared server-side when reachable; local state is cleared regardless */ }
     signOutGoogle();
-    setSession(null);
+    clearQueries();
     history.replaceState(null, '', location.pathname + location.search); // drop deep link so "back" shows nothing
     props.onLogout();
   }, [props]);
 
   return (
-    <AppCtx.Provider value={{ name: props.name, area, setArea, tick, refresh, calendar, connectCalendar, disconnectCalendar, logout, toast }}>
+    <AppCtx.Provider value={{ name: props.name, area, setArea, defaultArea, setDefaultArea, refresh, calendar, connectCalendar, disconnectCalendar, logout, toast }}>
       {props.children}
       {toastMsg && <div key={toastMsg.id} className={`toast toast-${toastMsg.tone}`} role="status">{toastMsg.msg}</div>}
     </AppCtx.Provider>
   );
 }
 
-export interface Loaded<T> {
-  data: T | null; error: ApiError | null; loading: boolean; partial: boolean; fetchedAt: string | null;
-  nextCursor: string | null; reload: () => void;
+export type { Loaded };
+/** Cached GET (see query.ts). */
+export function useApi<T>(path: string | null, opts: { staleMs?: number } = {}): Loaded<T> {
+  return useQuery<T>(path, opts);
 }
 
-/** GET with refresh-on-tick. Keeps the last good data visible while reloading; errors are never shown as empty data. */
-export function useApi<T>(path: string | null, resource?: string): Loaded<T> {
-  const { tick } = useApp();
-  const [local, setLocal] = useState(0);
-  const [st, setSt] = useState<Omit<Loaded<T>, 'reload'>>({ data: null, error: null, loading: !!path, partial: false, fetchedAt: null, nextCursor: null });
-  const prevPath = useRef(path);
-  useEffect(() => {
-    if (!path) return;
-    let alive = true;
-    const changed = prevPath.current !== path;
-    prevPath.current = path;
-    setSt((s) => ({ ...s, loading: true, ...(changed ? { data: null, error: null } : {}) }));
-    api<T>(path, { resource }).then(
-      (r) => alive && setSt({ data: r.data, error: null, loading: false, partial: r.partial, fetchedAt: r.fetchedAt, nextCursor: r.nextCursor }),
-      (e) => alive && setSt((s) => ({ ...s, loading: false, error: e instanceof ApiError ? e : new ApiError(0, 'UNKNOWN', String(e), true) })),
-    );
-    return () => { alive = false; };
-  }, [path, tick, local, resource]);
-  return { ...st, reload: () => setLocal((n) => n + 1) };
+export const HOME_KEY = 'home';
+export const useHome = () => useApi<HomeData>(HOME_KEY);
+
+/** After a task was created or saved: update every cached list right away, then confirm in the background. */
+export function taskSaved(task: Task) {
+  forEachQuery<HomeData>((k) => k === HOME_KEY, (h) => {
+    const others = h.tasks.filter((t) => t.id !== task.id);
+    const tasks = isOpen(task) ? [...others, task].sort(byPriority) : others;
+    return { ...h, tasks, counts: countToday(tasks, h.today) };
+  });
+  forEachQuery<Task[]>((k) => k.startsWith('tasks?'), (list) => (Array.isArray(list) ? list.map((t) => (t.id === task.id ? task : t)) : list));
+  // Detail keeps its history until the background refresh brings the new entries.
+  forEachQuery<Task>((k) => k === `tasks/${task.id}`, (old) => ({ ...old, ...task }));
+  invalidatePrefix(HOME_KEY, 'tasks', 'projects/');
+}
+
+export function taskDeleted(id: string) {
+  forEachQuery<HomeData>((k) => k === HOME_KEY, (h) => {
+    const tasks = h.tasks.filter((t) => t.id !== id);
+    return { ...h, tasks, counts: countToday(tasks, h.today) };
+  });
+  forEachQuery<Task[]>((k) => k.startsWith('tasks?'), (list) => (Array.isArray(list) ? list.filter((t) => t.id !== id) : list));
+  invalidatePrefix(HOME_KEY, 'tasks?', 'tasks/counts', 'projects/');
 }
 
 export function newKey() { return crypto.randomUUID(); }

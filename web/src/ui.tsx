@@ -1,49 +1,83 @@
 import type { ReactNode } from 'react';
-import { STATUS_LABEL, daysBetween, kstDate, type Status, type Task } from '@awm/shared';
+import {
+  LEGACY_STATUS_LABEL, PRIORITY_LABEL, STATUS_LABEL, daysBetween, isOpen, kstDate, type Priority, type Status, type Task,
+} from '@awm/shared';
 import type { ApiError } from './api.ts';
 import { IconAlert, IconExternal, IconRefresh } from './icons.tsx';
 
+/** Status chip: colour + text, never colour alone (DEV-05, DEV-11). */
 export function StatusPill({ s }: { s: Status }) {
   return <span className={`pill st-${s.toLowerCase()}`}>{STATUS_LABEL[s]}</span>;
 }
-export function PriorityTag({ p }: { p: string | null }) {
-  if (!p) return null;
-  return <span className={`prio prio-${p.toLowerCase()}`} title={`우선순위 ${p}`}>{p}</span>;
+export function PriorityTag({ p }: { p: Priority }) {
+  return <span className={`prio prio-${p.toLowerCase()}`}>{PRIORITY_LABEL[p]}</span>;
+}
+export function ImportantBadge() {
+  return <span className="imp"><span aria-hidden="true">★</span> 중요</span>;
 }
 
-export function dueLabel(due: string | null, today = kstDate()): { text: string; tone: '' | 'warn' | 'danger' } | null {
+/** Legacy value note, e.g. "(이전: 보류)" so the original status stays visible. */
+export function legacyNote(t: Pick<Task, 'rawStatus' | 'rawPriority'>): string {
+  const parts: string[] = [];
+  if (LEGACY_STATUS_LABEL[t.rawStatus]) parts.push(`상태 ${LEGACY_STATUS_LABEL[t.rawStatus]}`);
+  if (/^P[0-4]$/.test(t.rawPriority) && !['P1', 'P2', 'P3'].includes(t.rawPriority)) parts.push(`우선순위 ${t.rawPriority}`);
+  return parts.length ? `이전 값: ${parts.join(', ')}` : '';
+}
+
+const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+
+export type Tone = '' | 'warn' | 'danger' | 'info';
+/** Due / follow-up wording that distinguishes overdue, due today and check today (DEV-05). */
+export function dueLabel(due: string | null, today = kstDate()): { text: string; tone: Tone } | null {
   if (!due) return null;
   const n = daysBetween(today, due);
-  if (n < 0) return { text: `${-n}일 지남`, tone: 'danger' };
+  if (n < 0) return { text: `마감 ${-n}일 지남`, tone: 'danger' };
   if (n === 0) return { text: '오늘 마감', tone: 'warn' };
-  if (n === 1) return { text: '내일 마감', tone: 'warn' };
-  return { text: `${due.slice(5).replace('-', '/')} 마감`, tone: '' };
+  if (n === 1) return { text: '내일 마감', tone: '' };
+  return { text: `마감 ${md(due)}`, tone: '' };
+}
+export function followUpLabel(day: string | null, today = kstDate()): { text: string; tone: Tone } | null {
+  if (!day) return null;
+  const n = daysBetween(today, day);
+  if (n < 0) return { text: `확인 예정 ${-n}일 지남`, tone: 'info' };
+  if (n === 0) return { text: '확인 예정: 오늘', tone: 'info' };
+  if (n === 1) return { text: '확인 예정: 내일', tone: '' };
+  return { text: `확인 예정 ${md(day)}`, tone: '' };
 }
 
-export function TaskRow({ t, onOpen, active, showArea }: { t: Task; onOpen: () => void; active?: boolean; showArea?: boolean }) {
-  const due = dueLabel(t.due);
+/**
+ * The one task card used on Today, the task list and project detail (DEV-05):
+ *   ★ 중요 · 높음 · 진행 중
+ *   김준현 부장님 면담
+ *   회사 업무 | 확인 예정: 오늘
+ * Empty optional values take no space.
+ */
+export function TaskCard({ t, onOpen, active, showArea = true }: { t: Task; onOpen: () => void; active?: boolean; showArea?: boolean }) {
   const today = kstDate();
+  const open = isOpen(t);
+  const due = open ? dueLabel(t.due, today) : null;
+  const fu = open ? followUpLabel(t.followUp, today) : null;
+  const sub = t.status === 'WAITING'
+    ? [t.assignee && `대기 · ${t.assignee}`, t.requestedOn && `${daysBetween(t.requestedOn, today)}일 경과`].filter(Boolean).join(' · ')
+    : t.nextAction ? `다음 → ${t.nextAction}` : '';
+  const cls = ['row', 'task-card', active && 'active', due?.tone === 'danger' && 'is-overdue', t.important && 'is-important'].filter(Boolean).join(' ');
   return (
-    <button type="button" className={`row${active ? ' active' : ''}${t.priority === 'P0' ? ' row-p0' : ''}`} onClick={onOpen} aria-current={active || undefined}>
-      <div className="row-top">
-        <PriorityTag p={t.priority} />
-        <span className="row-title">{t.title}</span>
-        {t.important && <span className="star" aria-label="중요">●</span>}
+    <button type="button" className={cls} onClick={onOpen} aria-current={active || undefined}>
+      <div className="card-top">
+        {t.important && <><ImportantBadge /><span className="dot" aria-hidden="true">·</span></>}
+        <PriorityTag p={t.priority} /><span className="dot" aria-hidden="true">·</span><StatusPill s={t.status} />
       </div>
-      {(t.nextAction || t.status === 'WAITING') && (
-        <div className="row-sub">
-          {t.status === 'WAITING'
-            ? <>대기 · {t.assignee || '상대 미기록'}{t.requestedOn ? ` · ${daysBetween(t.requestedOn, today)}일 경과` : ''}{t.followUp ? ` · 확인 ${t.followUp.slice(5).replace('-', '/')}` : ''}</>
-            : <>다음 → {t.nextAction}</>}
+      <span className="row-title">{t.title}</span>
+      {sub && <div className="row-sub">{sub}</div>}
+      {(showArea && t.area) || due || fu || t.calSync === '실패' || t.doneOn ? (
+        <div className="row-meta">
+          {showArea && t.area && <span className="meta-text">{t.area} 업무</span>}
+          {due && <span className={`meta due ${due.tone}`}>{due.text}</span>}
+          {fu && <span className={`meta due ${fu.tone}`}>{fu.text}</span>}
+          {!open && t.doneOn && <span className="meta-text">완료 {md(t.doneOn)}</span>}
+          {t.calSync === '실패' && <span className="meta due danger">캘린더 반영 실패</span>}
         </div>
-      )}
-      <div className="row-meta">
-        <StatusPill s={t.status} />
-        {showArea && t.area && <span className="meta">{t.area}</span>}
-        {due && <span className={`meta due ${due.tone}`}>{due.text}</span>}
-        {t.calSync === '대기' && <span className="meta cal-wait">캘린더 반영 대기</span>}
-        {t.calSync === '실패' && <span className="meta due danger">캘린더 반영 실패</span>}
-      </div>
+      ) : null}
     </button>
   );
 }
@@ -60,12 +94,13 @@ export function Section(props: { title: string; count?: number | null; action?: 
   );
 }
 
-export function ErrorNote({ error, onRetry, compact }: { error: ApiError; onRetry?: () => void; compact?: boolean }) {
+export function ErrorNote({ error, onRetry, compact, stale }: { error: ApiError; onRetry?: () => void; compact?: boolean; stale?: string | null }) {
   return (
     <div className={`note note-error${compact ? ' compact' : ''}`} role="alert">
       <IconAlert size={18} />
       <div>
-        <strong>{error.message}</strong>
+        <strong>{stale ? '최신 정보를 불러오지 못했습니다.' : error.message}</strong>
+        {stale && <div className="note-sub">{error.message} 화면은 {stale} 기준 내용입니다.</div>}
         {error.status === 429 && <div className="note-sub">잠시 후 자동으로 줄어듭니다. 잠깐 기다렸다 다시 시도하세요.</div>}
         {error.requestId && <div className="note-sub mono">요청 ID {error.requestId.slice(0, 8)}</div>}
       </div>

@@ -8,10 +8,20 @@ import { kstDate } from '@awm/shared';
 import { createApp } from '../worker/src/app.ts';
 import { AuthError } from '../worker/src/auth.ts';
 import { DS, makeFake, seedDemo } from '../worker/src/testing/seed.ts';
+import { MemorySessionStore, Sessions } from '../worker/src/session.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const notion = makeFake();
 await seedDemo(notion);
+// Optional simulated Notion latency (ms per call) for performance measurements: NOTION_LATENCY_MS=400
+const latency = Number(process.env.NOTION_LATENCY_MS ?? 0);
+if (latency > 0) {
+  for (const m of ['query', 'getPage', 'createPage', 'trashPage', 'updatePage', 'listBlocks', 'appendBlocks', 'editText'] as const) {
+    if (typeof (notion as any)[m] !== 'function') continue;
+    const orig = (notion as any)[m].bind(notion);
+    (notion as any)[m] = async (...a: unknown[]) => { await new Promise((r) => setTimeout(r, latency)); return orig(...a); };
+  }
+}
 
 const today = kstDate();
 const at = (h: number, m = 0) => new Date(Date.parse(`${today}T00:00:00+09:00`) + (h * 60 + m) * 60000).toISOString();
@@ -30,7 +40,8 @@ const fakeGoogle: typeof fetch = async (input) => {
 
 const app = createApp({
   notion, ds: DS, calendars: ['primary'], fetcher: fakeGoogle,
-  origins: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'],
+  sessions: new Sessions(new MemorySessionStore()), secureCookies: false, allowedSubs: ['u1'],
+  origins: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173', 'http://localhost:5174', 'http://127.0.0.1:5174'],
   verify: async (token) => {
     if (token === 'owner') return { sub: 'u1', name: '테스트', email: '' };
     if (token === 'stranger') throw new AuthError(403, '이 계정은 접근이 허용되지 않았습니다.');
@@ -51,6 +62,10 @@ createServer(async (req, res) => {
     const { id, props } = JSON.parse(Buffer.concat(chunks).toString());
     await notion.updatePage(id, props);
     res.end('ok'); return;
+  }
+  if (url.pathname === '/__mock/calls') {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ notionCalls: notion.calls.length })); return;
   }
   if (url.pathname === '/__mock/count') {
     res.setHeader('Content-Type', 'application/json');

@@ -1,8 +1,9 @@
 import { confirmLeave, useUnsaved } from './useUnsaved.ts';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { RECORD_KINDS, RECORD_LABEL, type RecordItem, type RecordKind } from '@awm/shared';
+import { useState, type FormEvent } from 'react';
+import { RECORD_LABEL, type RecordItem, type RecordKind } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
-import { go, type Route } from '../router.ts';
+import { useQuery } from '../query.ts';
+import { go, type RecordSub, type Route } from '../router.ts';
 import { useApi, useApp } from '../state.tsx';
 import { Empty, ErrorNote, Skeleton, SourceLink } from '../ui.tsx';
 import { IconBack, IconSearch } from '../icons.tsx';
@@ -34,62 +35,83 @@ function highlight(value:string,enabled:boolean) {
 
 interface Filters { q: string; from: string; to: string }
 
+/**
+ * 기록 탭 (DEV-02): 회의록 · 녹취록 · 업무일지 · 지식 · 결정.
+ * 회의록·녹취록은 업무일지 DB에서 제목에 ‘회의록’·‘녹취’가 들어간 항목이다(기존 회의록 탭 통합, 데이터 이동 없음).
+ */
+const SUBS: { sub: RecordSub; label: string; kind: RecordKind; titleWord?: string }[] = [
+  { sub: 'meetings', label: '회의록', kind: 'journal', titleWord: '회의록' },
+  { sub: 'transcripts', label: '녹취록', kind: 'journal', titleWord: '녹취' },
+  { sub: 'journal', label: RECORD_LABEL.journal, kind: 'journal' },
+  { sub: 'knowledge', label: RECORD_LABEL.knowledge, kind: 'knowledge' },
+  { sub: 'decision', label: RECORD_LABEL.decision, kind: 'decision' },
+];
+
 export function Records({ route }: { route: Route }) {
-  const { area, tick } = useApp();
-  const kind = (RECORD_KINDS.includes(route.sub as RecordKind) ? route.sub : 'journal') as RecordKind;
-  const meetings = route.tab === 'meetings';
-  const base = meetings ? 'meetings' : 'records/' + kind;
-  const request = useRef(0);
+  const { area } = useApp();
+  const tab = SUBS.find((x) => x.sub === route.sub) ?? SUBS[0];
+  const { kind, titleWord } = tab;
+  const meetings = tab.sub === 'meetings';
+  const base = 'records/' + tab.sub;
   // Search terms stay in memory, never in the URL.
   const [draft, setDraft] = useState<Filters>({ q: '', from: '', to: '' });
   const [applied, setApplied] = useState<Filters>(draft);
-  const [st, setSt] = useState<{ items: RecordItem[]; cursor: string | null; error: ApiError | null; loading: boolean }>({ items: [], cursor: null, error: null, loading: true });
+  const body = { kind, area: area || undefined, q: titleWord ?? (applied.q || undefined), from: applied.from || undefined, to: applied.to || undefined };
+  const filterItems = (items: RecordItem[]) => (titleWord
+    ? items.filter((item) => item.title.includes(titleWord) && item.title.toLowerCase().includes(applied.q.trim().toLowerCase()))
+    : items);
+  // First page is cached per search (DEV-01): returning to this tab shows it at once.
+  const key = 'records/search:' + JSON.stringify(body) + '|' + applied.q;
+  const first = useQuery<RecordItem[]>(key, { fetcher: () => api<RecordItem[]>('records/search', { method: 'POST', resource: 'records', body: { ...body, cursor: null } }) });
+  const [more, setMore] = useState<{ key: string; items: RecordItem[]; cursor: string | null; error: ApiError | null; loading: boolean }>({ key: '', items: [], cursor: null, error: null, loading: false });
+  const pageKey = key + '|' + first.fetchedAt;
+  const extra = more.key === pageKey ? more : { key: pageKey, items: [], cursor: null, error: null, loading: false };
+  const cursor = extra.cursor ?? first.nextCursor;
+  const items = first.data ? [...filterItems(first.data), ...extra.items] : [];
 
-  async function load(cursor: string | null) {
-    const serial = ++request.current;
-    setSt((s) => ({ ...s, loading: true, error: null, ...(cursor ? {} : { items: [] }) }));
+  async function loadMore() {
+    if (!cursor) return;
+    setMore({ ...extra, loading: true, error: null });
     try {
-      const r = await api<RecordItem[]>('records/search', { method: 'POST', resource: 'records', body: { kind, area: area || undefined, ...applied, q: meetings ? '회의록' : applied.q || undefined, from: applied.from || undefined, to: applied.to || undefined, cursor } });
-      if (serial !== request.current) return;
-      const items = meetings ? r.data.filter(item => item.title.includes('회의록') &&
-        item.title.toLowerCase().includes(applied.q.trim().toLowerCase())) : r.data;
-      setSt((s) => ({ items: cursor ? [...s.items, ...items] : items, cursor: r.nextCursor, error: null, loading: false }));
-    } catch (e) { if (serial === request.current) setSt((s) => ({ ...s, loading: false, error: e as ApiError })); }
+      const r = await api<RecordItem[]>('records/search', { method: 'POST', resource: 'records', body: { ...body, cursor } });
+      setMore({ key: pageKey, items: [...extra.items, ...filterItems(r.data)], cursor: r.nextCursor, error: null, loading: false });
+    } catch (e) { setMore({ ...extra, error: e as ApiError, loading: false }); }
   }
-  useEffect(() => { load(null); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [kind, area, applied, tick]);
 
   const submit = (e: FormEvent) => { e.preventDefault(); setApplied(draft); };
   const id = route.id;
+  const loading = first.loading || extra.loading;
+  const error = first.error ?? extra.error;
 
   return (
     <div className={`split${id ? ' has-detail' : ''}`}>
       <div className="list-pane page">
-        <header className="page-head"><h1>{meetings ? '회의록' : '기록'}</h1></header>
-        {!meetings && <div className="tabs" role="tablist" aria-label="기록 종류">
-          {RECORD_KINDS.map((k) => <button key={k} type="button" role="tab" aria-selected={k === kind} className={k === kind ? 'on' : ''} onClick={() => go(`records/${k}`)}>{RECORD_LABEL[k]}</button>)}
-        </div>}
+        <header className="page-head"><h1>기록</h1></header>
+        <div className="filters" role="tablist" aria-label="기록 종류">
+          {SUBS.map((x) => <button key={x.sub} type="button" role="tab" aria-selected={x.sub === tab.sub} className={`filter${x.sub === tab.sub ? ' on' : ''}`} onClick={() => go(`records/${x.sub}`)}>{x.label}</button>)}
+        </div>
         <form className="search" onSubmit={submit} role="search">
           <label className="search-box"><IconSearch size={18} /><span className="sr-only">검색어</span>
-            <input type="search" value={draft.q} maxLength={100} placeholder={meetings ? '회의록 제목 검색' : '제목·요약에서 검색'} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
+            <input type="search" value={draft.q} maxLength={100} placeholder={titleWord ? `${tab.label} 제목 검색` : '제목·요약에서 검색'} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
           </label>
           <div className="field-row">
             <label className="field">시작<input type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} /></label>
             <label className="field">종료<input type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} /></label>
             <button type="submit" className="btn">검색</button>
           </div>
-          <p className="hint">{meetings ? '업무일지 제목에 ‘회의록’이 포함된 항목을 최신순으로 표시합니다.' : <>검색 범위: {RECORD_LABEL[kind]}의 제목과 {kind === 'journal' ? '핵심 요약' : kind === 'knowledge' ? '핵심 설명' : '결정 내용'}</>}{area ? ` · ${area} 영역만` : ''}</p>
+          <p className="hint">{titleWord ? `업무일지 중 제목에 ‘${titleWord}’이(가) 들어간 항목을 최신순으로 표시합니다.` : <>검색 범위: {RECORD_LABEL[kind]}의 제목과 {kind === 'journal' ? '핵심 요약' : kind === 'knowledge' ? '핵심 설명' : '결정 내용'}</>}{area ? ` · ${area} 영역만` : ''}</p>
         </form>
-        {st.error && <ErrorNote error={st.error} onRetry={() => load(st.items.length ? st.cursor : null)} />}
-        {st.items.length ? (
-          <div className="list">{st.items.map((r) => (
+        {error && <ErrorNote error={error} onRetry={() => (extra.error ? loadMore() : first.reload())} />}
+        {items.length ? (
+          <div className="list">{items.map((r) => (
             <button key={r.id} type="button" className={`row${r.id === id ? ' active' : ''}`} onClick={() => go(`${base}/${r.id}`)}>
               <div className="row-top"><span className="row-title">{highlight(r.title,meetings)}</span>{r.badge && <span className="meta">{r.badge}</span>}</div>
               {r.summary && <div className="row-sub clamp">{highlight(r.summary,meetings)}</div>}
-              <div className="row-meta">{r.date && <span className="meta">{highlight(r.date,meetings)}</span>}{!area && r.area && <span className="meta">{r.area}</span>}</div>
+              <div className="row-meta">{r.date && <span className="meta-text">{highlight(r.date,meetings)}</span>}{!area && r.area && <span className="meta">{r.area}</span>}</div>
             </button>
           ))}</div>
-        ) : st.loading ? <Skeleton rows={4} /> : !st.error && <Empty>{st.cursor ? '이 페이지에 결과가 없습니다. 더 보기로 이전 기록을 확인하세요.' : '조건에 맞는 기록이 없습니다.'}</Empty>}
-        {st.cursor && <button type="button" className="btn btn-block" disabled={st.loading} onClick={() => load(st.cursor)}>{st.loading ? '불러오는 중…' : '더 보기'}</button>}
+        ) : loading ? <Skeleton rows={4} /> : !error && first.data && <Empty>{cursor ? '이 페이지에 결과가 없습니다. 더 보기로 이전 기록을 확인하세요.' : '조건에 맞는 기록이 없습니다.'}</Empty>}
+        {cursor && <button type="button" className="btn btn-block" disabled={loading} onClick={loadMore}>{extra.loading ? '불러오는 중…' : '더 보기'}</button>}
       </div>
       {id && <div className="detail-pane"><RecordDetail key={id} id={id} base={base} /></div>}
     </div>
@@ -183,7 +205,7 @@ function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;b
 }
 
 function RecordDetail({ id, base }: { id: string; base: string }) {
-  const q = useApi<RD>(`records/${id}`, 'records');
+  const q = useApi<RD>(`records/${id}`);
   const r = q.data;
   const meeting = r?.kind === 'journal' && r.title.includes('회의록');
   const [edit,setEdit]=useState<RD|null>(null);

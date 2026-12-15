@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AREAS, type Area } from '@awm/shared';
-import { api, ApiError, getSession, setSession } from './api.ts';
-import { silentSignIn } from './google.ts';
-import { clearLogin, loadLogin, saveLogin, tokenExpiry } from './persist.ts';
-import { TOKEN_REFRESHED } from './state.tsx';
+import { api, ApiError, setUnauthorizedHandler } from './api.ts';
+import { purgeLegacy } from './persist.ts';
+import { clearQueries, fetchQuery } from './query.ts';
 import { go, useRoute, type Route } from './router.ts';
-import { AppProvider, useApp } from './state.tsx';
-import { IconMeetings, IconMore, IconProjects, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
+import { AppProvider, HOME_KEY, useApp } from './state.tsx';
+import { IconMore, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
 import { Login } from './screens/Login.tsx';
 import { Today } from './screens/Today.tsx';
 import { Tasks } from './screens/Tasks.tsx';
@@ -17,94 +16,60 @@ import { More } from './screens/More.tsx';
 type Auth = { phase: 'out'; notice?: string } | { phase: 'checking' } | { phase: 'in'; name: string };
 
 export function App() {
-  const [auth, setAuth] = useState<Auth>(() => (loadLogin() ? { phase: 'checking' } : { phase: 'out' }));
-  const signOut = useCallback((notice?: string) => { clearLogin(); setSession(null); setAuth({ phase: 'out', notice }); }, []);
-  const name = useRef('');
+  // Until the server answers whether the session cookie is valid, show neither the login screen nor data (DEV-10).
+  const [auth, setAuth] = useState<Auth>({ phase: 'checking' });
+  const phase = useRef<Auth['phase']>('checking');
+  phase.current = auth.phase;
 
-  /** 1시간짜리 ID 토큰을 Google 자동 로그인으로 조용히 갱신. 성공하면 화면 데이터를 다시 불러온다. */
-  const refreshing = useRef<Promise<boolean> | null>(null);
-  const refreshToken = useCallback(() => {
-    refreshing.current ??= silentSignIn().then((t) => {
-      refreshing.current = null;
-      const s = getSession();
-      if (!t || !s) return false;
-      s.idToken = t;
-      saveLogin(t, name.current);
-      window.dispatchEvent(new Event(TOKEN_REFRESHED));
-      return true;
+  const signedOut = useCallback((notice?: string) => { clearQueries(); setAuth({ phase: 'out', notice }); }, []);
+
+  useEffect(() => {
+    purgeLegacy();
+    setUnauthorizedHandler(() => {
+      if (phase.current === 'in') signedOut('로그인이 만료되었습니다. 다시 로그인하세요.');
     });
-    return refreshing.current;
-  }, []);
+    let alive = true;
+    // Start loading the Today data in parallel with the session check; if the session is invalid it is discarded.
+    void fetchQuery(HOME_KEY);
+    api<{ name: string }>('me').then(
+      (me) => { if (alive) setAuth({ phase: 'in', name: me.data.name }); },
+      (e) => {
+        if (!alive) return;
+        clearQueries();
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) setAuth({ phase: 'out', notice: e.status === 403 ? e.message : undefined });
+        else setAuth({ phase: 'out', notice: e instanceof ApiError ? `${e.message} 잠시 후 다시 시도하세요.` : undefined });
+      },
+    );
+    return () => { alive = false; };
+  }, [signedOut]);
 
-  const onToken = useCallback(async (idToken: string) => {
+  /** Google ID token → server session cookie (one exchange; the token is not kept). */
+  const onToken = useCallback(async (credential: string) => {
     setAuth({ phase: 'checking' });
-    setSession({
-      idToken, calendarToken: null,
-      onUnauthorized: () => { refreshToken().then((ok) => { if (!ok) signOut('로그인이 만료되었습니다. 다시 로그인하세요.'); }); },
-    });
     try {
-      const me = await api<{ allowed: boolean; name: string }>('me');
-      name.current = me.data.name;
-      saveLogin(idToken, me.data.name);
-      setAuth({ phase: 'in', name: me.data.name });
+      const r = await api<{ name: string }>('auth/session', { method: 'POST', body: { credential } });
+      clearQueries();
+      void fetchQuery(HOME_KEY);
+      setAuth({ phase: 'in', name: r.data.name });
     } catch (e) {
-      setSession(null);
-      clearLogin();
       const msg = e instanceof ApiError && e.status === 403 ? '이 계정은 접근이 허용되지 않았습니다. 본인 계정으로 다시 로그인하세요.'
         : e instanceof ApiError ? e.message : '로그인하지 못했습니다.';
       setAuth({ phase: 'out', notice: msg });
     }
-  }, [signOut, refreshToken]);
-
-  // 창을 다시 열었을 때: 오늘 로그인한 기록이 있으면 로그인 화면 없이 이어서 들어간다.
-  useEffect(() => {
-    const stored = loadLogin();
-    if (!stored) return;
-    name.current = stored.name;
-    (async () => {
-      let token: string | null = stored.idToken;
-      if (tokenExpiry(token) - Date.now() < 60_000) token = await silentSignIn();
-      if (token) onToken(token);
-      else setAuth({ phase: 'out' });
-    })();
-  }, [onToken]);
-
-  // 로그인 중에는 토큰 만료 5분 전에 미리 갱신하고, 절전에서 깨어나 탭으로 돌아왔을 때도 확인한다.
-  useEffect(() => {
-    if (auth.phase !== 'in') return;
-    let timer: ReturnType<typeof setTimeout>;
-    const schedule = () => {
-      clearTimeout(timer);
-      const s = getSession();
-      if (!s) return;
-      const wait = tokenExpiry(s.idToken) - Date.now() - 5 * 60_000;
-      if (!Number.isFinite(wait)) return;
-      timer = setTimeout(() => { refreshToken().then(schedule); }, Math.max(wait, 0));
-    };
-    const onVisible = () => {
-      const s = getSession();
-      if (!document.hidden && s && tokenExpiry(s.idToken) - Date.now() < 5 * 60_000) refreshToken().then(schedule);
-    };
-    schedule();
-    window.addEventListener(TOKEN_REFRESHED, schedule);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => { clearTimeout(timer); window.removeEventListener(TOKEN_REFRESHED, schedule); document.removeEventListener('visibilitychange', onVisible); };
-  }, [auth.phase, refreshToken]);
+  }, []);
 
   if (auth.phase !== 'in') {
     return auth.phase === 'checking'
-      ? <main className="login"><div className="login-card"><p className="hero-sub">본인 확인 중…</p></div></main>
+      ? <main className="login" aria-busy="true"><div className="login-card"><div className="logo" aria-hidden="true">✓</div><p className="hero-sub">불러오는 중…</p></div></main>
       : <Login onToken={onToken} notice={auth.notice} />;
   }
-  return <AppProvider name={auth.name} onLogout={() => { clearLogin(); setAuth({ phase: 'out' }); }}><Shell /></AppProvider>;
+  return <AppProvider name={auth.name} onLogout={() => signedOut()}><Shell /></AppProvider>;
 }
 
 const NAV = [
   { tab: 'today', label: '오늘', Icon: IconToday },
   { tab: 'tasks', label: '업무', Icon: IconTasks },
-  { tab: 'projects', label: '프로젝트', Icon: IconProjects },
   { tab: 'records', label: '기록', Icon: IconRecords },
-  { tab: 'meetings', label: '회의록', Icon: IconMeetings },
   { tab: 'more', label: '더보기', Icon: IconMore },
 ] as const;
 
@@ -113,6 +78,8 @@ function Shell() {
   const { area, setArea, refresh } = useApp();
   useEffect(() => { if (!location.hash) go('today', true); }, []);
   useEffect(() => { document.querySelector('main')?.scrollTo?.(0, 0); }, [route.tab]);
+  // 프로젝트 moved under 더보기 (DEV-02): highlight 더보기 while on it.
+  const current = route.tab === 'projects' ? 'more' : route.tab;
 
   return (
     <div className="shell">
@@ -123,7 +90,7 @@ function Shell() {
           <span className="logo sm" aria-hidden="true">✓</span>Work Manager
         </a>
         {NAV.map(({ tab, label, Icon }) => (
-          <a key={tab} href={`#/${tab}`} className={route.tab === tab ? 'on' : ''} aria-current={route.tab === tab ? 'page' : undefined}>
+          <a key={tab} href={`#/${tab}`} className={current === tab ? 'on' : ''} aria-current={current === tab ? 'page' : undefined}>
             <Icon size={22} /><span>{label}</span>
           </a>
         ))}
@@ -149,8 +116,7 @@ function Screen({ route }: { route: Route }) {
   switch (route.tab) {
     case 'tasks': return <Tasks route={route} />;
     case 'projects': return <Projects route={route} />;
-    case 'meetings':
-    case 'records': return <Records key={route.tab} route={route} />;
+    case 'records': return <Records route={route} />;
     case 'more': return <More />;
     default: return <Today />;
   }

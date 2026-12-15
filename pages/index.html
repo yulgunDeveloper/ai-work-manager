@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <meta name="referrer" content="no-referrer" />
+  <title>AI Work Manager 주소가 바뀌었습니다</title>
+  <!-- The app now runs on the Worker origin (same-origin login cookie, DEV-10). Old links keep working: the #/path part is carried over. -->
+  <script>
+    (function () {
+      var target = '__APP_URL__';
+      var hash = location.hash || '';
+      location.replace(target + (hash.indexOf('#/') === 0 ? hash : ''));
+    })();
+  </script>
+  <noscript><meta http-equiv="refresh" content="0; url=__APP_URL__" /></noscript>
+  <style>body{font:15px/1.6 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#1c1d21;background:#f6f5f2}a{color:#3047e0}</style>
+</head>
+<body>
+  <p>새 주소로 이동합니다… 이동하지 않으면 <a href="__APP_URL__">__APP_URL__</a> 을(를) 여세요.</p>
+</body>
+</html>

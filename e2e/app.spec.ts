@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const MOCK = 'http://127.0.0.1:8787/__mock';
 const uniq = () => Math.random().toString(36).slice(2, 8);
+const kstToday = (page: Page) => page.evaluate(() => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10));
 
 async function login(page: Page, path = '') {
   await page.goto(path);
@@ -17,8 +18,24 @@ async function noHorizontalOverflow(page: Page) {
   expect(r.sw).toBeLessThanOrEqual(r.cw);
   expect(r.spill).toEqual([]);
 }
+/** 상세 등록 panel (DEV-09 상세 설정). Ends on the new task's detail. */
+async function createTask(page: Page, title: string, area: string, o: { due?: string; followUp?: string } = {}) {
+  await page.evaluate(() => { location.hash = '#/tasks/new'; });
+  const f = page.locator('form.quick-add.panel');
+  await f.getByLabel(/업무명/).fill(title);
+  await f.getByLabel(/영역/).selectOption(area);
+  if (o.due) await f.getByLabel(/마감일/).fill(o.due);
+  if (o.followUp) await f.getByLabel('확인 예정일').fill(o.followUp);
+  await f.getByRole('button', { name: '등록', exact: true }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+}
+const apiCalls = (page: Page) => {
+  const seen: string[] = [];
+  page.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/')) seen.push(r.method() + ' ' + u.pathname.slice(5) + u.search); });
+  return seen;
+};
 
-test('TC-16/17 data only after login; another account is refused; logout + back leaves nothing', async ({ page }) => {
+test('TC-16/17 data only after login; another account is refused; logout + back leaves nothing', async ({ page, context }) => {
   await page.goto('');
   await expect(page.getByRole('heading', { name: '오늘의 업무' })).toBeVisible();
   await expect(page.locator('.tile')).toHaveCount(0);
@@ -34,18 +51,75 @@ test('TC-16/17 data only after login; another account is refused; logout + back 
   await page.locator('.nav a', { hasText: '더보기' }).click();
   await page.getByRole('button', { name: '로그아웃' }).click();
   await expect(page.getByRole('heading', { name: '오늘의 업무' })).toBeVisible();
+  expect((await context.cookies()).find((c) => c.name === 'awm_sid')).toBeUndefined();
   await page.goBack();
   await page.goBack();
   await expect(page.locator('.row')).toHaveCount(0);
   await expect(page.locator('.tile')).toHaveCount(0);
   expect(await page.content()).not.toContain('서버 장애 원인 보고');
+  // A reload after logout stays logged out.
+  await page.reload();
+  await expect(page.getByRole('button', { name: /개발용 로그인/ })).toBeVisible();
+});
+
+test('TC-01 DEV-10 login survives reload and a new tab; cookie is HttpOnly; nothing secret in storage', async ({ page, context }) => {
+  await login(page, '#/tasks');
+  const cookie = (await context.cookies()).find((c) => c.name === 'awm_sid');
+  expect(cookie?.httpOnly).toBe(true);
+  expect(cookie?.sameSite).toBe('Strict');
+  expect(cookie?.path).toBe('/api');
+  expect(await page.evaluate(() => document.cookie)).not.toContain('awm_sid');
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+  expect(stored).not.toMatch(/awm\.login|credential|eyJ/);
+
+  // Reload: straight back into the app, no login screen flash.
+  let sawLogin = false;
+  await page.exposeFunction('__sawLogin', () => { sawLogin = true; });
+  await page.addInitScript(() => {
+    new MutationObserver(() => { if (document.body?.innerText.includes('개발용 로그인')) (window as any).__sawLogin(); })
+      .observe(document, { childList: true, subtree: true });
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '업무', level: 1 })).toBeVisible();
+  expect(sawLogin).toBe(false);
+
+  // Closing the tab and opening the app again (same browser profile).
+  const second = await context.newPage();
+  await page.close();
+  await second.goto('');
+  await expect(second.locator('.tile').first()).toBeVisible();
+  await expect(second.getByRole('button', { name: /개발용 로그인/ })).toHaveCount(0);
+});
+
+test('TC-02 DEV-01 switching tabs reuses cached data (no repeat request inside the fresh window)', async ({ page }) => {
+  const seen = apiCalls(page);
+  await page.goto('');
+  await expect(page.getByRole('button', { name: /개발용 로그인/ })).toBeVisible();
+  const atLogin = seen.length; // the logged-out prefetch (401) before this is not counted
+  await page.getByRole('button', { name: /개발용 로그인/ }).click();
+  await expect(page.locator('.tile-n').first()).not.toHaveText('–');
+  await page.locator('.nav a', { hasText: '업무' }).click();
+  await expect(page.locator('.task-card').first()).toBeVisible();
+  await page.locator('.nav a', { hasText: '기록' }).click();
+  await expect(page.getByRole('heading', { name: '기록', level: 1 })).toBeVisible();
+  await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
+  await page.waitForLoadState('networkidle');
+  const afterFirstVisit = seen.length;
+  for (const tab of ['오늘', '업무', '기록', '오늘', '업무']) {
+    await page.locator('.nav a', { hasText: tab }).click();
+    await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
+  }
+  await page.waitForTimeout(300);
+  expect(seen.slice(afterFirstVisit)).toEqual([]);
+  expect(seen.slice(atLogin).filter((s) => s.startsWith('GET home')).length).toBe(1);
 });
 
 test('TC-18 lost response then retry creates exactly one task', async ({ page, request }) => {
   const title = `연속 저장 테스트 ${uniq()}`;
   await login(page, '#/tasks/new');
-  await page.getByLabel(/업무명/).fill(title);
-  await page.locator('form').getByLabel(/영역/).selectOption('회사');
+  const f = page.locator('form.quick-add.panel');
+  await f.getByLabel(/업무명/).fill(title);
+  await f.getByLabel(/영역/).selectOption('회사');
   let first = true;
   await page.route('**/api/tasks', async (route) => {
     if (route.request().method() === 'POST' && first) {
@@ -55,7 +129,7 @@ test('TC-18 lost response then retry creates exactly one task', async ({ page, r
     }
     return route.continue();
   });
-  const save = page.getByRole('button', { name: '저장', exact: true });
+  const save = f.getByRole('button', { name: '등록', exact: true });
   await save.click();
   await expect(page.getByRole('alert')).toContainText('네트워크');
   await save.click();
@@ -64,22 +138,61 @@ test('TC-18 lost response then retry creates exactly one task', async ({ page, r
   expect(count).toBe(1);
 });
 
+test('TC-12 DEV-09 quick add: title only + Enter, defaults applied, double Enter makes one task, list updates without reload', async ({ page, request }) => {
+  const title = `빠른 등록 ${uniq()}`;
+  await login(page);
+  const box = page.locator('form.quick-add').first();
+  const input = box.getByLabel(/업무명/);
+  await input.fill(title);
+  await input.press('Enter');
+  await input.press('Enter');
+  await expect(page.locator('.toast')).toContainText('등록했습니다');
+  await expect(input).toHaveValue('');
+  const { count, pages } = await (await request.get(`${MOCK}/count?title=${encodeURIComponent(title)}`)).json();
+  expect(count).toBe(1);
+  const p = pages[0].properties;
+  expect(p['상태'].status.name).toBe('TODO');
+  expect(p['우선순위'].select?.name).toBe('P2'); // 보통 (stored with the existing Notion option)
+  expect(p['중요 표시'].checkbox).toBe(false);
+  expect(p['마감일']?.date ?? null).toBeNull();
+  expect(p['업무 영역'].select?.name).toBeTruthy();
+
+  await page.locator('.nav a', { hasText: '업무' }).click();
+  const card = page.locator('.task-card', { hasText: title });
+  await expect(card).toBeVisible();
+  await expect(card.locator('.card-top')).toContainText('보통');
+  await expect(card.locator('.card-top')).toContainText('할 일');
+});
+
+test('TC-06 DEV-06 확인 필요 counts a follow-up due today, tile = list, KST date', async ({ page }) => {
+  await login(page);
+  const today = await kstToday(page);
+  const tile = page.locator('.tile', { hasText: '확인 필요' }).locator('.tile-n');
+  await expect(tile).not.toHaveText('–');
+  const before = Number(await tile.textContent());
+  const title = `김준현 부장님 면담 ${uniq()}`;
+  await createTask(page, title, '회사', { followUp: today });
+  await page.locator('.nav a', { hasText: '오늘' }).click();
+  await expect(tile).toHaveText(String(before + 1));
+  await expect(page.locator('section', { has: page.locator('#s-focus') }).locator('.task-card', { hasText: title })).toContainText('확인 예정: 오늘');
+  await page.locator('.tile', { hasText: '확인 필요' }).click();
+  await expect(page.locator('.chip-on')).toContainText('확인 필요');
+  await expect(page.locator('.list-pane .task-card')).toHaveCount(before + 1);
+  await expect(page.locator('.list-pane .task-card', { hasText: title })).toBeVisible();
+});
+
 test('TC-19 complete with evidence → Notion DONE, completion date, history; home count updates', async ({ page, request }) => {
   const title = `오늘 마감 ${uniq()}`;
-  await login(page, '#/tasks/new');
-  const today = await page.evaluate(() => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10));
-  await page.getByLabel(/업무명/).fill(title);
-  await page.locator('form').getByLabel(/영역/).selectOption('수광선');
-  await page.getByLabel('마감일').fill(today);
-  await page.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await login(page);
+  const today = await kstToday(page);
+  await createTask(page, title, '수광선', { due: today });
 
   await page.locator('.nav a', { hasText: '오늘' }).click();
   await page.locator('.area-select select').selectOption('수광선');
   const dueTile = page.locator('.tile', { hasText: '오늘 마감' }).locator('.tile-n');
   await expect(dueTile).toHaveText('1');
 
-  await page.locator('.row', { hasText: title }).first().click();
+  await page.locator('.task-card', { hasText: title }).first().click();
   await page.getByRole('button', { name: '완료 처리' }).click();
   await page.getByLabel(/완료 근거/).fill('모임 장소 예약 확인 메일 수신');
   await page.getByRole('button', { name: '완료로 저장' }).click();
@@ -95,17 +208,31 @@ test('TC-19 complete with evidence → Notion DONE, completion date, history; ho
   await expect(dueTile).toHaveText('0');
 });
 
+test('TC-13 DEV-08 history shows major changes once, no "사유 미입력" filler', async ({ page }) => {
+  const title = `이력 ${uniq()}`;
+  await login(page);
+  await createTask(page, title, '개인');
+  await page.getByRole('button', { name: '수정' }).click();
+  await page.locator('.detail-pane form').getByLabel('다음 행동').fill('자료 정리');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await page.getByRole('button', { name: '수정' }).click();
+  await page.locator('.detail-pane form').getByLabel('마감일').fill('2026-12-30');
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  const tl = page.locator('.timeline');
+  await expect(tl).toContainText('마감일');
+  await expect(tl).not.toContainText('다음 행동'); // minor edit hidden by default
+  await expect(page.locator('main')).not.toContainText('사유 미입력');
+  await page.getByRole('button', { name: /상세 이력 보기/ }).click();
+  await expect(tl).toContainText('다음 행동');
+});
+
 test('TC-15 edit conflict shows my value and the latest value, overwrites nothing', async ({ page, request }) => {
   const title = `충돌 ${uniq()}`;
-  await login(page, '#/tasks/new');
-  await page.getByLabel(/업무명/).fill(title);
-  await page.locator('form').getByLabel(/영역/).selectOption('개인');
-  await page.getByLabel('마감일').fill('2026-12-18');
-  await page.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await login(page);
+  await createTask(page, title, '개인', { due: '2026-12-18' });
   const id = page.url().split('#/tasks/')[1];
   await page.getByRole('button', { name: '수정' }).click();
-  await page.getByLabel('마감일').fill('2026-12-21');
+  await page.locator('.detail-pane form').getByLabel('마감일').fill('2026-12-21');
   await page.getByLabel(/변경 사유/).fill('웹에서 연장');
   // Meanwhile the user changes the due date directly in Notion.
   await request.post(`${MOCK}/edit`, { data: { id, props: { '마감일': { date: { start: '2026-12-19' } } } } });
@@ -119,43 +246,88 @@ test('TC-15 edit conflict shows my value and the latest value, overwrites nothin
   await expect(page.locator('.facts')).toContainText('2026-12-19');
 });
 
+test('TC-03/04 DEV-02/03 four-item menu, old links redirect, status filters wrap with counts', async ({ page }) => {
+  await login(page);
+  await expect(page.locator('.nav a:not(.brand)')).toHaveText(['오늘', '업무', '기록', '더보기']);
+  await page.goto('#/meetings');
+  await expect(page).toHaveURL(/#\/records\/meetings$/);
+  await expect(page.getByRole('tab', { name: '회의록' })).toHaveAttribute('aria-selected', 'true');
+  await page.locator('.nav a', { hasText: '더보기' }).click();
+  await page.getByRole('button', { name: /프로젝트/ }).click();
+  await expect(page.getByRole('heading', { name: '프로젝트', level: 1 })).toBeVisible();
+  await expect(page.locator('.nav a.on')).toHaveText('더보기');
+
+  await page.locator('.nav a', { hasText: '업무' }).click();
+  const filters = page.locator('.filters[aria-label="상태 필터"] .filter');
+  await expect(page.locator('.filters[aria-label="상태 필터"] .filter-n')).toHaveCount(7);
+  const labels = await filters.allTextContents();
+  expect(labels.map((s) => s.replace(/^✓\s*/, '').replace(/\d+$/, ''))).toEqual(['미완료', '전체', '할 일', '진행 중', '대기', '완료', '취소']);
+  const box = await page.locator('.filters').evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
+  expect(box.sw).toBeLessThanOrEqual(box.cw);
+  await page.locator('.filter', { hasText: '대기' }).click();
+  await expect(page.locator('.filter.on')).toContainText('대기');
+  const n = Number(await page.locator('.filter.on .filter-n').textContent());
+  await expect(page.locator('.list-pane .task-card')).toHaveCount(n);
+});
+
 test('TC-21 no horizontal overflow and deep links survive a reload', async ({ page }) => {
   await login(page);
-  for (const tab of ['오늘', '업무', '프로젝트', '기록', '더보기']) {
+  for (const tab of ['오늘', '업무', '기록', '더보기']) {
     await page.locator('.nav a', { hasText: tab }).click();
     await page.waitForLoadState('networkidle');
     await noHorizontalOverflow(page);
   }
+  await page.goto('#/projects');
+  await page.waitForLoadState('networkidle');
+  await noHorizontalOverflow(page);
   await page.locator('.nav a', { hasText: '업무' }).click();
-  await page.locator('.row', { hasText: '서버 장애 원인 보고' }).click();
+  await page.locator('.task-card', { hasText: '서버 장애 원인 보고' }).click();
   await expect(page.getByRole('heading', { name: '서버 장애 원인 보고' })).toBeVisible();
   await noHorizontalOverflow(page);
   const url = page.url();
   await page.reload();
   expect(page.url()).toBe(url);
-  await page.getByRole('button', { name: /개발용 로그인/ }).click(); // token lives only in memory
-  await expect(page.getByRole('heading', { name: '서버 장애 원인 보고' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '서버 장애 원인 보고' })).toBeVisible(); // session cookie: no second login
   expect(url).not.toContain(encodeURIComponent('서버'));
 });
 
-test('TC-22 Notion 429 shows error + retry, never zero; calendar consent is separate', async ({ page, request }) => {
+test('TC-11 DEV-11 text is at least 13px, body 14px+, touch targets 44px on touch screens', async ({ page, isMobile }) => {
   await login(page);
-  await expect(page.locator('.tile-n').first()).not.toHaveText('–');
-  const listed = page.waitForResponse((r) => r.url().includes('/api/tasks?'));
-  await page.locator('.nav a', { hasText: '업무' }).click();
-  await listed;
-  await expect(page.getByRole('heading', { name: '업무', level: 1 })).toBeVisible();
+  for (const hash of ['#/today', '#/tasks', '#/records/meetings', '#/more']) {
+    await page.goto(hash);
+    await page.waitForLoadState('networkidle');
+    const r = await page.evaluate((mobile) => {
+      const visible = (e: Element) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+      const small = [...document.querySelectorAll('main *, .nav *')].filter((e) => visible(e) && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
+        .filter((e) => parseFloat(getComputedStyle(e).fontSize) < 13 && !e.closest('.sr-only')).map((e) => `${e.tagName}.${e.className}:${getComputedStyle(e).fontSize}`);
+      const tiny = mobile ? [...document.querySelectorAll('main button, main a, main select, main input:not([type=checkbox]), .nav a')].filter(visible)
+        .filter((e) => { const b = e.getBoundingClientRect(); return b.height < 44 && !e.closest('.row-meta, .ev-title, .doc'); })
+        .map((e) => `${e.tagName}.${e.className}:${Math.round(e.getBoundingClientRect().height)}`) : [];
+      return { small, tiny, body: parseFloat(getComputedStyle(document.body).fontSize) };
+    }, !!isMobile);
+    expect(r.body).toBeGreaterThanOrEqual(14);
+    expect(r.small, hash).toEqual([]);
+    expect(r.tiny, hash).toEqual([]);
+  }
+});
+
+test('TC-22 Notion 429 keeps the last data with an error + retry, never zero; calendar consent is separate', async ({ page, request }) => {
+  await login(page);
+  const first = page.locator('.tile-n').first();
+  await expect(first).not.toHaveText('–');
+  const shown = await first.textContent();
   await request.get(`${MOCK}/fail?method=query&status=429&times=1`);
-  await page.locator('.nav a', { hasText: '오늘' }).click();
+  await page.getByRole('button', { name: '새로고침' }).click();
+  await expect(page.getByRole('alert')).toContainText('최신 정보를 불러오지 못했습니다');
   await expect(page.getByRole('alert')).toContainText('요청 한도');
-  await expect(page.locator('.tile-n').first()).toHaveText('–');
+  await expect(first).toHaveText(shown!);
   await page.getByRole('button', { name: '다시 시도' }).click();
-  await expect(page.locator('.tile-n').first()).not.toHaveText('–');
   await expect(page.getByRole('alert')).toHaveCount(0);
 
   await expect(page.getByRole('button', { name: '캘린더 연결' })).toBeVisible();
   await page.getByRole('button', { name: '캘린더 연결' }).click();
   await expect(page.locator('.events li')).toHaveCount(3);
+  await expect(page.locator('.tile', { hasText: '오늘 일정' }).locator('.tile-n')).toHaveText('3');
 });
 
 test('TC-25 records search keeps to the selected area', async ({ page }) => {
@@ -163,7 +335,7 @@ test('TC-25 records search keeps to the selected area', async ({ page }) => {
   await page.locator('.area-select select').selectOption('입대의');
   await page.getByPlaceholder('제목·요약에서 검색').fill('업무일지');
   await page.getByRole('button', { name: '검색' }).click();
-  await expect(page.locator('.row')).toHaveCount(1);
-  await expect(page.locator('.row')).toContainText('입대의');
+  await expect(page.locator('.list-pane .row')).toHaveCount(1);
+  await expect(page.locator('.list-pane .row')).toContainText('입대의');
   expect(page.url()).not.toContain(encodeURIComponent('업무일지'));
 });
