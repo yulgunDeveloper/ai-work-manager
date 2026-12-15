@@ -43,7 +43,9 @@ export class HttpNotion implements NotionClient {
   async readWord(block:NotionBlock){
     const url=new URL(block.file.file.url);
     if(url.protocol!=='https:' || !/(^|\.)(amazonaws\.com|notion\.so|notion\.com|notion-static\.com)$/.test(url.hostname))throw new UpstreamError(400,'file_source');
-    const res=await this.fetcher(url.href,{redirect:'error'});
+    // Workers requires a standalone fetch call and supports manual or follow only.
+    const fetcher=this.fetcher;
+    const res=await fetcher(url.href,{redirect:'manual'});
     if(!res.ok||Number(res.headers.get('Content-Length'))>5_000_000)throw new UpstreamError(400,'file_read');
     const bytes=new Uint8Array(await res.arrayBuffer());
     if(bytes.length>5_000_000)throw new UpstreamError(400,'file_size');
@@ -54,8 +56,9 @@ export class HttpNotion implements NotionClient {
     const upload=await this.call<{id:string}>('POST','/file_uploads',{mode:'single_part',filename:name,content_type:mime});
     const form=new FormData();
     form.append('file',new Blob([new Uint8Array(bytes)],{type:mime}),name);
-    const response=await this.fetcher('https://api.notion.com/v1/file_uploads/'+upload.id+'/send',{
-      method:'POST',headers:{Authorization:'Bearer '+this.token,'Notion-Version':NOTION_VERSION},body:form
+    const fetcher=this.fetcher;
+    const response=await fetcher('https://api.notion.com/v1/file_uploads/'+upload.id+'/send',{
+      method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+this.token,'Notion-Version':NOTION_VERSION},body:form
     });
     if(!response.ok || (await response.json<{status:string}>()).status!=='uploaded')throw new UpstreamError(response.status,'upload_failed');
     return upload.id;
