@@ -138,16 +138,24 @@ test('TC-18 lost response then retry creates exactly one task', async ({ page, r
   expect(count).toBe(1);
 });
 
-test('TC-12 DEV-09 quick add: title only + Enter, defaults applied, double Enter makes one task, list updates without reload', async ({ page, request }) => {
+test('TC-12 DEV-09 detail registration only, waiting filter and default values', async ({ page, request }) => {
   const title = `빠른 등록 ${uniq()}`;
   await login(page);
-  const box = page.locator('form.quick-add').first();
+  await expect(page.locator('.tile-l')).toHaveText(['오늘 마감', '확인 필요', '회신 대기', '중요 업무']);
+  await expect(page.locator('form.quick-add')).toHaveCount(0);
+  const waiting = page.locator('.tile', {hasText: '회신 대기'});
+  await expect(waiting.locator('.tile-n')).not.toHaveText('–');
+  const waitingCount = await waiting.locator('.tile-n').innerText();
+  await waiting.click();
+  await expect(page.locator('.filter.on .filter-n')).toHaveText(waitingCount);
+  await expect(page.locator('form.quick-add')).toHaveCount(0);
+  await page.getByRole('button', {name:'상세 등록'}).click();
+  const box = page.locator('form.quick-add.panel');
   const input = box.getByLabel(/업무명/);
   await input.fill(title);
   await input.press('Enter');
-  await input.press('Enter');
   await expect(page.locator('.toast')).toContainText('등록했습니다');
-  await expect(input).toHaveValue('');
+  await expect(box).toHaveCount(0);
   const { count, pages } = await (await request.get(`${MOCK}/count?title=${encodeURIComponent(title)}`)).json();
   expect(count).toBe(1);
   const p = pages[0].properties;
@@ -327,7 +335,7 @@ test('TC-22 Notion 429 keeps the last data with an error + retry, never zero; ca
   await expect(page.getByRole('button', { name: '캘린더 연결' })).toBeVisible();
   await page.getByRole('button', { name: '캘린더 연결' }).click();
   await expect(page.locator('.events li')).toHaveCount(3);
-  await expect(page.locator('.tile', { hasText: '오늘 일정' }).locator('.tile-n')).toHaveText('3');
+  await expect(page.locator('.tile', { hasText: '오늘 일정' })).toHaveCount(0);
 });
 
 test('TC-25 records search keeps to the selected area', async ({ page }) => {
