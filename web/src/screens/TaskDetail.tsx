@@ -1,3 +1,4 @@
+import { confirmLeave, useUnsaved } from './useUnsaved.ts';
 import { useState, type FormEvent } from 'react';
 import { AREAS, PRIORITIES, STATUSES, STATUS_LABEL, type Task, type TaskDetail as TD, type TaskInput } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
@@ -149,6 +150,8 @@ function ConflictBox({ c, onKeepLatest, onOverwrite, busy }: { c: Conflict; onKe
 function CompleteForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; onCancel: () => void }) {
   const s = useSave(task, onDone);
   const [reason, setReason] = useState('');
+  const dirty = !!reason;
+  useUnsaved(dirty);
   const submit = (e: FormEvent) => { e.preventDefault(); if (reason.trim()) s.save({ status: 'DONE' }, reason.trim()); };
   return (
     <form className="stack" onSubmit={submit}>
@@ -160,7 +163,7 @@ function CompleteForm({ task, onDone, onCancel }: { task: Task; onDone: () => vo
       {s.err && <p className="form-error" role="alert">{s.err}</p>}
       {s.conflict && <ConflictBox c={s.conflict} busy={s.busy} onKeepLatest={() => { s.setConflict(null); onDone(); }} onOverwrite={() => s.save({ status: 'DONE' }, reason, s.conflict!.latest.version)} />}
       <div className="panel-foot">
-        <button type="button" className="btn" onClick={onCancel}>취소</button>
+        <button type="button" className="btn" onClick={() => { if (!(dirty || reason) || confirmLeave()) onCancel(); }}>취소</button>
         <button type="submit" className="btn btn-primary" disabled={s.busy || !reason.trim()}>{s.busy ? '저장 중…' : '완료로 저장'}</button>
       </div>
     </form>
@@ -192,6 +195,7 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
   const finalReason = () => reason.trim() || '사유 미입력';
   const submit = (e: FormEvent) => { e.preventDefault(); const c = changes(); if (Object.keys(c).length && (!reasonRequired || reason.trim())) s.save(c, finalReason()); };
   const dirty = Object.keys(changes()).length > 0;
+  useUnsaved(dirty || !!reason);
 
   return (
     <form className="stack" onSubmit={submit}>
@@ -213,7 +217,7 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
       {s.err && <p className="form-error" role="alert">{s.err}</p>}
       {s.conflict && <ConflictBox c={s.conflict} busy={s.busy} onKeepLatest={() => { s.setConflict(null); onDone(); }} onOverwrite={() => s.save(s.conflict!.mine, finalReason(), s.conflict!.latest.version)} />}
       <div className="panel-foot">
-        <button type="button" className="btn" onClick={onCancel}>취소</button>
+        <button type="button" className="btn" onClick={() => { if (!(dirty || reason) || confirmLeave()) onCancel(); }}>취소</button>
         <button type="submit" className="btn btn-primary" disabled={s.busy || !dirty || (reasonRequired && !reason.trim())}>{s.busy ? '저장 중…' : '저장'}</button>
       </div>
     </form>

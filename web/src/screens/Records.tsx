@@ -1,3 +1,4 @@
+import { confirmLeave, useUnsaved } from './useUnsaved.ts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { RECORD_KINDS, RECORD_LABEL, type RecordItem, type RecordKind } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
@@ -97,61 +98,84 @@ export function Records({ route }: { route: Route }) {
 
 type RD = RecordItem & { version:string; fields: Record<string, string>; blocks: { id:string; editable:boolean; type: string; text: string; checked?: boolean }[]; bodyComplete: boolean };
 
-function MeetingActions({record,base,busy}:{record:RD;base:string;busy:boolean}){
+function fit(el:HTMLTextAreaElement|null){
+  if(!el)return;
+  el.style.height='auto';
+  el.style.height=(el.scrollHeight+2)+'px';
+}
+
+function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;busy:boolean;edit:RD|null;setEdit:(value:RD|null)=>void}){
   const {refresh,toast}=useApp();
-  const [edit,setEdit]=useState<RD|null>(null);
-  const [block,setBlock]=useState('');
   const [pending,setPending]=useState(false);
   const [error,setError]=useState('');
   const [dirty,setDirty]=useState(false);
-  const start=(x:RD|null)=>{setBlock('');setDirty(false);setEdit(x);setError('')};
+  useUnsaved(dirty);
+  const start=(x:RD|null)=>{setDirty(false);setEdit(x);setError('')};
   const current=edit||record;
   const initial={title:current.title,date:current.date||'',summary:current.summary||'',important:current.fields['중요사항']||''};
   const paragraphs=current.blocks.filter(b=>b.editable);
-  async function write(changes:Record<string,unknown>,remove=false){
+  async function write(updates:Record<string,unknown>[],remove=false){
     if(pending)return;
     if(remove&&!window.confirm('「'+current.title+'」 회의록과 첨부파일을 Notion 휴지통으로 이동할까요? 연결된 할 일은 유지됩니다.'))return;
     setPending(true);setError('');
+    let saved=0;
+    let version=current.version;
     try{
-      await api('records/'+current.id,{method:remove?'DELETE':'PATCH',body:{version:current.version,...changes}});
+      for(const changes of updates){
+        const result=await api<RD>('records/'+current.id,{method:remove?'DELETE':'PATCH',body:{version,...changes}});
+        if(!remove){
+          version=result.data.version;
+          setEdit(result.data);
+          saved++;
+        }
+      }
       start(null);if(remove)go(base);refresh();toast(remove?'휴지통으로 이동했습니다.':'회의록을 저장했습니다.','ok');
-    }catch(e){setError(e instanceof Error?e.message:'처리 결과를 다시 확인하세요.')}
+    }catch(e){setError((saved?'일부 변경만 저장됐습니다. ':'')+(e instanceof Error?e.message:'처리 결과를 다시 확인하세요.'))}
     finally{setPending(false)}
   }
   function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
     const form=new FormData(e.currentTarget);
-    if(block){const text=String(form.get('text'));if(!text.trim())return setError('본문을 입력하세요.');return void write({block,text})}
     const changes:Record<string,string>={};
     for(const [key,old] of Object.entries(initial)){
       let value=String(form.get(key));
       if(key==='title'){value=value.trim();if(!value)return setError('제목을 입력하세요.');if(!value.includes('회의록'))value+=' 회의록'}
       if(value!==old)changes[key]=value;
     }
-    if(!Object.keys(changes).length)return setError('변경된 내용이 없습니다.');
-    void write(changes)
+    const updates:Record<string,string>[]=Object.keys(changes).length?[changes]:[];
+    for(const b of paragraphs){
+      const text=form.get('body-'+b.id);
+      if(typeof text!=='string'||text===b.text)continue;
+      if(!text.trim()||text.length>2000)return setError('각 문단은 1~2,000자로 입력하세요.');
+      updates.push({block:b.id,text});
+    }
+    if(!updates.length)return setError('변경된 내용이 없습니다.');
+    void write(updates)
   }
   return <div style={{marginBlock:12}}>
     {!edit?<div style={{display:'flex',gap:8}}>
       <button className="btn" disabled={pending||busy} onClick={()=>start(record)}>수정</button>
-      <button className="btn" style={{color:'#C62828'}} disabled={pending||busy} onClick={()=>write({confirm:true},true)}>삭제</button>
+      <button className="btn" style={{color:'#C62828'}} disabled={pending||busy} onClick={()=>write([{confirm:true}],true)}>삭제</button>
     </div>:<form onSubmit={submit}>
       <fieldset disabled={pending} style={{border:0,minWidth:0,padding:0}}>
-        <label>수정할 내용<select style={{width:'100%'}} value={block} onChange={e=>{if(dirty&&!confirm('저장하지 않은 변경을 버릴까요?'))return;setDirty(false);setError('');setBlock(e.target.value)}}>
-          <option value="">제목 · 날짜 · 요약 · 중요사항</option>
-          {paragraphs.map((b,i)=><option key={b.id} value={b.id}>본문 {i+1} · {b.text.slice(0,32)}</option>)}
-        </select></label>
-        <div key={block} onInput={()=>setDirty(true)} style={{display:'grid',gap:10,marginBlock:12}}>
-          {block?<label>본문 문단<textarea style={{width:'100%'}} name="text" rows={8} maxLength={2000} required defaultValue={paragraphs.find(b=>b.id===block)?.text}/></label>:<>
+        <div onInput={()=>setDirty(true)} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:12,marginBlock:12}}>
             <label>제목<input style={{width:'100%'}} name="title" required maxLength={300} defaultValue={initial.title}/></label>
-            <label>회의 날짜<input style={{width:'100%'}} name="date" type="date" defaultValue={initial.date}/></label>
-            <label>핵심 요약<textarea style={{width:'100%'}} name="summary" rows={5} maxLength={2000} defaultValue={initial.summary}/></label>
-            <label>중요사항<textarea style={{width:'100%'}} name="important" rows={4} maxLength={2000} defaultValue={initial.important}/></label>
-          </>}
+            <label>회의 날짜<input style={{width:'100%'}} name="date" type="date" required={!!initial.date} defaultValue={initial.date}/></label>
+            <label>핵심 요약<textarea ref={fit} onInput={e=>fit(e.currentTarget)} style={{width:'100%'}} name="summary" rows={5} maxLength={2000} defaultValue={initial.summary}/></label>
+            <label>중요사항<textarea ref={fit} onInput={e=>fit(e.currentTarget)} style={{width:'100%'}} name="important" rows={4} maxLength={2000} defaultValue={initial.important}/></label>
+          {current.blocks.length>0&&<strong>본문</strong>}
+          {current.blocks.map((b,i)=>b.editable?
+            <textarea key={b.id} name={'body-'+b.id} aria-label={'본문 '+(i+1)} rows={1} required maxLength={2000}
+              ref={fit} onInput={e=>fit(e.currentTarget)} defaultValue={b.text}
+              style={{width:'100%',minHeight:44,lineHeight:1.6,fontWeight:b.type.startsWith('h')?700:400}}/>
+            :b.type==='divider'?<hr key={b.id}/>:<div key={b.id} style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>
+              {highlight(b.text,true)} <small className="hint">읽기 전용</small>
+            </div>)}
         </div>
-        <p className="hint">제목에 ‘회의록’이 자동으로 유지됩니다. 본문은 일반 문단별로 저장합니다. 복합 서식과 첨부 문서는 노션 원본에서 수정하세요.</p>
+        <p className="hint">제목에 ‘회의록’이 자동으로 유지됩니다. 읽기 전용 문단과 첨부 문서는 노션 원본에서 수정하세요.</p>
+        {!current.bodyComplete&&<p className="hint">본문 일부만 표시됩니다.</p>}
         <button className="btn" type="submit">{pending?'저장 중…':'저장'}</button>{' '}
-        <button className="btn" type="button" onClick={()=>{start(null);refresh()}}>취소</button>
+        <button className="btn" type="button" onClick={()=>{if(!dirty||confirmLeave()){start(null);refresh()}}}>취소</button>
       </fieldset>
     </form>}
     {error&&<p role="alert">{error}</p>}
@@ -162,6 +186,7 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
   const q = useApi<RD>(`records/${id}`, 'records');
   const r = q.data;
   const meeting = r?.kind === 'journal' && r.title.includes('회의록');
+  const [edit,setEdit]=useState<RD|null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   async function download() {
@@ -201,12 +226,15 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
           <div className="detail-title">
             <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{highlight(r.date,meeting)}</span>}</div>
             <h2>{highlight(r.title,meeting)}</h2>
-            {meeting && <button className="btn" disabled={saving} onClick={download}>{saving ? '저장 중…' : '화면 내용 Word 저장'}</button>}
-            {meeting && <p className="hint">화면 저장본은 요약과 본문을 사용합니다. 최종 회의록과 녹취록은 노션 원본·첨부에서 받으세요.</p>}
+            {meeting && !edit && <button className="btn" disabled={saving||q.loading} onClick={download} title="화면 내용을 Word 문서로 다운로드">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+              {saving ? '준비 중…' : '다운로드'}</button>}
+            {meeting && !edit && <p className="hint">화면의 요약과 본문을 Word 파일로 받습니다. 최종 회의록과 녹취록은 노션 원본·첨부에서 받으세요.</p>}
             {failed && <p role="alert">저장하지 못했습니다. 다시 시도해 주세요.</p>}
           </div>
-          {meeting && r.version && <MeetingActions record={r} base={base} busy={q.loading||saving}/> }
+          {meeting && r.version && <MeetingActions edit={edit} setEdit={setEdit} record={r} base={base} busy={q.loading||saving}/> }
           {r.fields['신뢰 상태'] === 'AI 보충' && <p className="callout warn"><span>AI 보충</span>회사에서 확인된 사실이 아니라 AI가 보충한 설명입니다.</p>}
+          {!edit&&<>
           <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{highlight(k,meeting)}</dt><dd>{highlight(v,meeting)}</dd></div>)}</dl>
           <div className="doc">
             {r.blocks.map((b, i) => {
@@ -223,6 +251,7 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
             })}
             {!r.bodyComplete && <p className="hint">본문 일부만 표시했습니다. 전체는 원본에서 확인하세요.</p>}
           </div>
+          </>}
         </>
       )}
     </article>
