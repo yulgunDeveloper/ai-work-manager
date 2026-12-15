@@ -1,3 +1,4 @@
+import { greetingName } from './displayName.ts';
 import {
   TODAY_VIEWS, applyView, countToday, formatKoreanDate, isOpen, kstDate, type CalendarEvent, type Task, type TodayView,
 } from '@awm/shared';
@@ -11,7 +12,8 @@ const TILES: { key: TodayView | 'waiting'; tone: string }[] = [
 ];
 
 export function Today() {
-  const { area, name, calendar } = useApp();
+  const { area, name: accountName, calendar } = useApp();
+  const name = greetingName() || accountName;
   const home = useHome();
   const h = home.data;
   const today = kstDate();
@@ -33,7 +35,7 @@ export function Today() {
     <div className="page">
       <header className="hero">
         <p className="eyebrow">{formatKoreanDate(today)}{area ? ` · ${area}` : ''}</p>
-        <h1>{name ? `${name}님, ` : ''}오늘 할 일</h1>
+        <h1 className="today-greeting">{name ? `${name}님, ` : ''}오늘 할 일</h1>
         <p className="hero-sub">{home.fetchedAt ? `${timeOf(home.fetchedAt)} 기준 Notion 데이터${home.refreshing ? ' · 최신 정보 확인 중…' : ''}` : home.loading ? '불러오는 중…' : '아직 불러오지 못했습니다'}</p>
       </header>
 

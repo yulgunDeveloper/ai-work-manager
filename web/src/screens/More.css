@@ -1,0 +1,37 @@
+.more-page { font-size:14px; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; align-content:start }
+.more-page h1 { font-size:20px; line-height:1.4 }
+.more-box { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:0 18px; box-shadow:var(--shadow) }
+.more-box > * + * { border-top:1px solid var(--line) }
+.more-line { display:flex; align-items:center; gap:10px; min-width:0 }
+.more-box > .more-line { padding:14px 0; min-height:54px }
+.more-grow { flex:1; min-width:0; overflow-wrap:anywhere }
+.more-page small { display:block; color:var(--ink-3); font-size:13px; font-weight:400; line-height:1.5 }
+.more-page strong, .more-page label, .more-page summary { font-weight:600 }
+.more-avatar { display:grid; place-items:center; width:40px; height:40px; background:var(--accent-soft); color:var(--accent); border-radius:50%; font-size:17px; font-weight:700 }
+.more-settings { padding:16px 0; display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.more-settings .more-line, .more-settings select { margin-top:6px }
+.more-settings input,.more-settings select { border:1px solid var(--line-2); border-radius:9px; background:var(--surface); padding:8px 10px; width:100%; min-width:0; min-height:40px; font-size:14px; font-weight:400 }
+.more-settings .btn { min-height:40px; padding-inline:18px }
+#greeting-hint { margin-top:6px }
+#greeting-hint span,.more-line > svg { color:var(--info) }
+.more-project { background:none; border:none; color:inherit; text-align:left; width:100%; cursor:pointer }
+.more-project:hover, .more-page summary:hover { color:var(--accent) }
+.more-page summary { cursor:pointer; line-height:48px; color:var(--ink-2); font-size:13px }
+.more-page details small { margin:10px 0 }
+.more-page .status-table { font-size:13px }
+.more-page .btn-small { font-size:13px }
+@media(max-width:600px), (pointer:coarse) {
+  .more-box { padding:0 14px }
+  .more-line { gap:8px }
+  .more-page .btn-small, .more-settings input,.more-settings select { min-height:44px }
+  .more-page .btn-small { padding-inline:10px }
+  .more-page h1 { font-size:19px }
+}
+@media (min-width:901px) {
+  .hero .today-greeting { font-size:24px; line-height:1.35 }
+  .page.narrow.more-page { max-width:824px; gap:16px }
+  .more-settings { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); column-gap:24px; row-gap:10px; align-items:start }
+  .more-settings > small { grid-column:1/-1 }
+  .more-settings label { display:block; font-size:13px; color:var(--ink-2) }
+  .more-settings select { display:block; color:var(--ink) }
+}

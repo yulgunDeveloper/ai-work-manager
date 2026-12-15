@@ -1,63 +1,92 @@
+import { useState, type FormEvent } from 'react';
 import { AREAS, type Area } from '@awm/shared';
 import { lastSuccess, requestCount } from '../api.ts';
 import { go } from '../router.ts';
 import { useApp } from '../state.tsx';
-import { Section } from '../ui.tsx';
-import { IconProjects } from '../icons.tsx';
+import { IconCalendar, IconProjects } from '../icons.tsx';
+import { greetingName, saveGreeting } from './displayName.ts';
+import { useUnsaved } from './useUnsaved.ts';
+import './More.css';
 
 const NAMES: Record<string, string> = { home: '오늘·업무', tasks: '업무 상세', projects: '프로젝트', records: '기록', calendar: '캘린더' };
 
-/** 더보기 (DEV-02): 프로젝트, 설정, 계정, 캘린더, 연결 상태. */
 export function More() {
-  const { name, calendar, connectCalendar, disconnectCalendar, logout, defaultArea, setDefaultArea } = useApp();
+  const { name, calendar, connectCalendar, disconnectCalendar, logout, defaultArea, setDefaultArea, toast } = useApp();
+  const [saved, setSaved] = useState(greetingName);
+  const [draft, setDraft] = useState(saved);
+  const [error, setError] = useState(false);
+  const value = draft.trim();
+  const dirty = value !== saved;
+  useUnsaved(dirty);
+  const preview = value || name;
+  const connected = calendar === 'on';
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!dirty) return;
+    if (!saveGreeting(value)) { setError(true); return; }
+    setSaved(value);
+    setDraft(value);
+    setError(false);
+    toast(value ? '표시 이름을 저장했습니다.' : '계정 이름으로 되돌렸습니다.', 'ok');
+  }
+
   return (
-    <div className="page narrow">
-      <header className="page-head"><h1>더보기</h1></header>
-      <Section title="바로가기">
-        <div className="list">
-          <button type="button" className="row menu-row" onClick={() => go('projects')}>
-            <div className="row-top"><IconProjects /><span className="row-title">프로젝트</span><span aria-hidden="true">›</span></div>
-            <div className="row-sub">프로젝트별 진행 업무, 결정, 지식, 일지</div>
-          </button>
+    <div className="page narrow more-page">
+      <header><h1>더보기</h1></header>
+      <section className="more-box" aria-label="개인 설정">
+        <div className="more-line">
+          <span className="more-avatar" aria-hidden="true">{Array.from(saved || name || '나')[0]}</span>
+          <div className="more-grow"><strong>{name || 'Google 계정'}</strong><small>Google 계정으로 로그인 중</small></div>
+          <button type="button" className="btn btn-small" onClick={logout}>로그아웃</button>
         </div>
-      </Section>
-      <Section title="설정">
-        <div className="card-plain">
-          <label className="field">빠른 등록 기본 영역
-            <select value={defaultArea} onChange={(e) => setDefaultArea(e.target.value as Area | '')}>
+        <form onSubmit={submit} className="more-settings">
+          <div>
+            <label htmlFor="greeting-name">오늘 화면 표시 이름</label>
+            <div className="more-line">
+              <input id="greeting-name" value={draft} maxLength={30} autoComplete="off" placeholder={name || '표시 이름 입력'}
+                onChange={e => { setDraft(e.target.value); setError(false); }} aria-describedby="greeting-hint" />
+              <button className="btn btn-primary btn-small" type="submit" disabled={!dirty}>저장</button>
+            </div>
+            <small id="greeting-hint">미리보기　<span>{preview ? preview + '님, ' : ''}오늘 할 일</span></small>
+            {error && <p role="alert" className="form-error">저장하지 못했습니다. 브라우저 저장 권한을 확인하세요.</p>}
+          </div>
+          <label>업무 등록 기본 영역
+            <select value={defaultArea} onChange={e => setDefaultArea(e.target.value as Area | '')}>
               <option value="">자동 (최근 사용 영역)</option>
-              {AREAS.map((a) => <option key={a} value={a}>{a}</option>)}
+              {AREAS.map(a => <option key={a} value={a}>{a}</option>)}
             </select>
           </label>
-          <p className="hint">업무명만 입력해 등록할 때 이 영역이 지정됩니다. 자동이면 최근에 등록한 영역(없으면 현재 영역 필터, 그다음 ‘{AREAS[0]}’)을 씁니다. 이 브라우저에만 저장됩니다.</p>
+          <small>설정은 이 브라우저에 저장됩니다. 이름을 비우고 저장하면 계정 이름을 사용합니다.</small>
+        </form>
+      </section>
+      <section className="more-box" aria-label="바로가기 및 연결">
+        <button type="button" className="more-line more-project" onClick={() => go('projects')}>
+          <IconProjects size={19} /><strong className="more-grow">프로젝트</strong>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5"/></svg>
+        </button>
+        <div className="more-line">
+          <IconCalendar size={19} />
+          <div className="more-grow"><strong>Google Calendar</strong>
+            <small>{connected ? '연결됨 · 조회 전용' : calendar === 'denied' ? '권한 거부됨' : calendar === 'connecting' ? '연결 중…' : '연결 안 됨'}</small>
+          </div>
+          <button type="button" className="btn btn-small" disabled={calendar === 'connecting'} onClick={connected ? disconnectCalendar : connectCalendar}>
+            {connected ? '연결 해제' : '캘린더 연결'}
+          </button>
         </div>
-      </Section>
-      <Section title="계정">
-        <div className="card-plain">
-          <p>{name ? `${name}님으로 로그인됨` : '로그인됨'}</p>
-          <p className="hint">로그인은 보안 쿠키로 유지되어 새로고침하거나 브라우저를 다시 열어도 이어집니다. 30일 동안 사용하지 않으면 자동으로 로그아웃됩니다. 공용 PC에서는 사용 후 로그아웃하세요.</p>
-          <button type="button" className="btn" onClick={logout}>로그아웃</button>
-        </div>
-      </Section>
-      <Section title="캘린더">
-        <div className="card-plain">
-          <p>Google Calendar 읽기 전용 · {calendar === 'on' ? '연결됨' : calendar === 'denied' ? '권한 거부됨' : '연결 안 됨'}</p>
-          <p className="hint">웹은 일정을 조회만 합니다. 일정 등록·변경은 ChatGPT에서 ‘일정 동기화’로 처리합니다.</p>
-          {calendar === 'on'
-            ? <button type="button" className="btn" onClick={disconnectCalendar}>연결 해제</button>
-            : <button type="button" className="btn" onClick={connectCalendar} disabled={calendar === 'connecting'}>캘린더 연결</button>}
-        </div>
-      </Section>
-      <Section title="연결 상태">
-        <table className="status-table">
-          <thead><tr><th>항목</th><th>마지막 성공 조회</th></tr></thead>
-          <tbody>{Object.entries(NAMES).map(([k, label]) => {
-            const t = lastSuccess.get(k);
-            return <tr key={k}><td>{label}</td><td>{t ? t.toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : '이번 접속에서 조회 안 함'}</td></tr>;
-          })}</tbody>
-        </table>
-        <p className="hint">이번 접속에서 보낸 요청 {requestCount.value}건 (같은 데이터는 다시 요청하지 않고 재사용합니다)</p>
-      </Section>
+        <details>
+          <summary>연결 상태</summary>
+          <table className="status-table">
+            <thead><tr><th>항목</th><th>마지막 성공 조회</th></tr></thead>
+            <tbody>{Object.entries(NAMES).map(([k, label]) => {
+              const t = lastSuccess.get(k);
+              return <tr key={k}><td>{label}</td><td>{t ? t.toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : '조회 전'}</td></tr>;
+            })}</tbody>
+          </table>
+          <small>이번 접속에서 보낸 요청 {requestCount.value}건</small>
+        </details>
+      </section>
+      <small>공용 컴퓨터에서는 사용 후 로그아웃하세요.</small>
     </div>
   );
 }
