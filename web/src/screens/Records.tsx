@@ -224,7 +224,7 @@ function sections(r:RD,pivot:number,transcript:boolean){
     }
     flush();
   }
-  if(pivot>0){
+  if(pivot>0||pivot===0&&r.title.includes('회의록')){
     part(r.blocks.slice(0,pivot),transcript,'minutes');
     part(r.blocks.slice(pivot),!transcript,'transcript');
   }else part(r.blocks,false,'end');
@@ -290,6 +290,7 @@ function Editor({record,base}:{record:RD;base:string}){
   const {refresh,toast}=useApp();
   const [r,setRecord]=useState(record);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [deleted,setDeleted]=useState<Set<string>>(()=>new Set());
   const [epoch,reset]=useState(0);
   const [dirty,setDirty]=useState(false);
   useUnsaved(dirty);
@@ -297,7 +298,7 @@ function Editor({record,base}:{record:RD;base:string}){
   const changed=useRef(new Set<string>());
   const [part,select]=useState(base.endsWith('transcripts')?1:0);
   const pivot=r.blocks.findIndex(b=>/녹취|녹음.*전사|대화 전문|화자별 전사문/.test(b.text)&& (b.type.startsWith('h')||b.text.length<30&&/^(?:#*\s*)?(?:원본\s*)?녹취록/.test(b.text)));
-  const split=pivot>0;
+  const split=pivot>0||pivot===0&&r.title.includes('회의록');
   const transcript=split?part===1:/녹취|녹음/.test(r.title)&&!r.title.includes('회의록');
   const groups=sections(r,pivot,transcript);
   const meta={title:r.title,date:r.date||''};
@@ -316,7 +317,7 @@ function Editor({record,base}:{record:RD;base:string}){
     mark(el);
   }
   function restore(next:RD){
-    changed.current.clear();setDirty(false);setRecord(next);reset(n=>n+1);setError('');
+    changed.current.clear();setDeleted(new Set());setDirty(false);setRecord(next);reset(n=>n+1);setError('');
   }
   async function save(remove=false){
     if(remove&&!confirm('이 항목의 회의록, 녹취록과 첨부파일을 함께 Notion 휴지통으로 이동할까요?'))return;
@@ -342,10 +343,11 @@ function Editor({record,base}:{record:RD;base:string}){
         if(Object.keys(updates).length)await patch(updates);
         for(const el of fields()){
           const block=el.dataset.block!;
-          if(!changed.current.has(block))continue;
+          if(deleted.has(block)||!changed.current.has(block))continue;
           const runs=read(el);
           const group=groups.find(g=>g.key===block)!;
           for(const update of edits(group,runs)){
+            if(split&&pivot===0&&block==='new-minutes')throw Error('빈 회의록의 첫 항목은 Notion에서 녹취록 앞에 추가해 주세요.');
             const original=r.blocks.find(b=>b.id===update.block);
             if(original?.type.startsWith('h')&&original.text.includes('\n')){
               const head=groups.find(g=>g.key===original.id)!;
@@ -358,6 +360,13 @@ function Editor({record,base}:{record:RD;base:string}){
             await patch(update);
           }
           changed.current.delete(block);
+        }
+        // Remove body text before the heading so partial failures keep the boundary.
+        const targets=new Set(groups.filter(g=>deleted.has(g.key)).flatMap(g=>g.rows.map(b=>b.id)));
+        for(const row of [...r.blocks].reverse()){
+          if(targets.has(row.id)&&current.blocks.some(b=>b.id===row.id)){
+            await patch({block:row.id,runs:[]});
+          }
         }
         restore(current);
       }
@@ -435,7 +444,7 @@ function Editor({record,base}:{record:RD;base:string}){
     </div>
     <p style={{fontSize:12,color:'#54657c'}}>항목별로 여러 줄을 한 번에 수정하거나 지울 수 있습니다.</p>
     {!r.bodyComplete&&<p role="alert">본문 일부만 불러왔습니다. 전체 내용은 Notion에서 확인하세요.</p>}
-    {groups.map(g=><section key={g.key} hidden={g.hidden}>
+    {groups.map(g=><section key={g.key} hidden={g.hidden||deleted.has(g.key)}>
       <div role="textbox" aria-label={g.label} aria-multiline data-block={g.key} data-heading={g.heading} contentEditable={!busy}
         ref={el=>{
           if(!el||el.dataset.ready)return;
@@ -446,11 +455,15 @@ function Editor({record,base}:{record:RD;base:string}){
         onDrop={e=>e.preventDefault()}
         onPaste={e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}}
         onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();document.execCommand('insertLineBreak')}}}/>
-      {!g.heading&&<div style={{textAlign:'right'}}><button disabled={busy} style={{border:0,color:'#9d3434',fontSize:12}} onClick={e=>{
-        const el=e.currentTarget.parentElement!.previousElementSibling as HTMLElement;
-        if(!el.textContent||!confirm('이 항목의 내용만 모두 지울까요? 저장하기 전까지 취소할 수 있습니다.'))return;
-        el.replaceChildren();mark(el);el.focus();
-      }}>내용 전체 지우기</button></div>}
+      {!g.heading&&(g.after||g.rows.length>0)&&!(split&&g.after===r.blocks[pivot].id)&&<div style={{textAlign:'right'}}>
+        <button type="button" disabled={busy||!r.bodyComplete} style={{border:0,color:'#9d3434',fontSize:12}} onClick={()=>{
+          const title=fields().find(el=>el.dataset.block===g.after)?.textContent?.trim()||'본문';
+          if(!confirm('「'+title+'」 항목을 삭제할까요? 소제목과 바로 아래 편집칸이 함께 사라집니다. 저장 전에는 취소할 수 있습니다.'))return;
+          const next=new Set(deleted);
+          if(g.after)next.add(g.after);
+          next.add(g.key);setDeleted(next);setDirty(true);setError('');
+        }}>항목 삭제</button>
+      </div>}
     </section>)}
     <button disabled={busy} style={{color:'#C62828',marginTop:22}} onClick={()=>save(true)}>기록 전체 삭제</button>
   </div>
