@@ -80,7 +80,6 @@ export function Tasks({ route }: { route: Route }) {
           <h1>업무</h1>
           <button type="button" className="btn" onClick={() => go(`tasks/new${keep()}`)}><IconPlus size={18} />상세 등록</button>
         </header>
-        {id !== 'new' && <QuickAdd />}
         {view ? (
           <div className="chips"><span className="chip chip-on">{TASK_VIEWS[view]} {items ? items.length : ''}건
             <button type="button" aria-label="보기 해제" onClick={() => go('tasks')}><IconClose size={14} /></button></span></div>

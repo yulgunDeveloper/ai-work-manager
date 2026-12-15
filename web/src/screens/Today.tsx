@@ -5,10 +5,9 @@ import { go } from '../router.ts';
 import { useApi, useApp, useHome, type Loaded } from '../state.tsx';
 import { Empty, ErrorNote, PartialNote, Section, Skeleton, TaskCard, timeOf, safeUrl } from '../ui.tsx';
 import { IconCalendar, IconExternal } from '../icons.tsx';
-import { QuickAdd } from './QuickAdd.tsx';
 
-const TILES: { key: TodayView; tone: string }[] = [
-  { key: 'dueToday', tone: 'warn' }, { key: 'followUp', tone: 'info' }, { key: 'overdue', tone: 'danger' }, { key: 'important', tone: 'accent' },
+const TILES: { key: TodayView | 'waiting'; tone: string }[] = [
+  { key: 'dueToday', tone: 'warn' }, { key: 'followUp', tone: 'info' }, { key: 'waiting', tone: '' }, { key: 'important', tone: 'accent' },
 ];
 
 export function Today() {
@@ -28,7 +27,7 @@ export function Today() {
   const projects = h ? h.projects.filter((p) => !area || p.area === area) : [];
   const journals = h ? h.journals.filter((j) => !area || j.area === area).slice(0, 5) : [];
   const openTask = (id: string) => go(`tasks/${id}`);
-  const calCount = calendar === 'on' && cal.data && !cal.error ? cal.data.length : null;
+  const waitingCount = h ? tasks.filter(t => t.status === 'WAITING').length : undefined;
 
   return (
     <div className="page">
@@ -41,25 +40,20 @@ export function Today() {
       {home.error && <ErrorNote error={home.error} onRetry={home.reload} stale={h ? timeOf(home.fetchedAt) : null} />}
       {home.partial && h && <PartialNote what={h.failed.length ? '일부 영역을' : '업무를'} />}
 
-      <div className="tiles" role="list" aria-label="오늘 요약">
+      <div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(clamp(22%, (480px - 100%) * 100, 47%), 1fr))' }} role="list" aria-label="오늘 요약">
         {TILES.map(({ key, tone }) => {
-          const n = counts?.[key];
+          const n = key === 'waiting' ? waitingCount : counts?.[key];
+          const label = key === 'waiting' ? '회신 대기' : TODAY_VIEWS[key];
+          const path = key === 'waiting' ? 'tasks?status=WAITING' : `tasks?view=${key}`;
           return (
-            <button key={key} type="button" role="listitem" className={`tile ${n ? 'tile-' + tone : ''}`} disabled={n === undefined}
-              onClick={() => go(`tasks?view=${key}`)} aria-label={`${TODAY_VIEWS[key]} ${n ?? '알 수 없음'}건, 목록 보기`}>
+            <button key={key} type="button" role="listitem" className={`tile ${n && tone ? 'tile-' + tone : ''}`} disabled={n === undefined}
+              onClick={() => go(path)} aria-label={`${label} ${n ?? '알 수 없음'}건, 목록 보기`}>
               <span className="tile-n">{n ?? '–'}</span>
-              <span className="tile-l">{TODAY_VIEWS[key]}</span>
+              <span className="tile-l">{label}</span>
             </button>
           );
         })}
-        <button type="button" role="listitem" className="tile" onClick={() => document.getElementById('s-cal')?.scrollIntoView({ behavior: 'smooth' })}
-          aria-label={`오늘 일정 ${calCount ?? (calendar === 'on' ? '불러오는 중' : '캘린더 미연결')}, 일정 보기`}>
-          <span className="tile-n">{calCount ?? '–'}</span>
-          <span className="tile-l">오늘 일정</span>
-        </button>
       </div>
-
-      <QuickAdd />
 
       <div className="grid-2">
         <div>
