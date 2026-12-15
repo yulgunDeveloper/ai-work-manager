@@ -19,6 +19,10 @@ export interface QueryBody {
 }
 
 export interface NotionClient {
+  readWord?(block:NotionBlock):Promise<Uint8Array>;
+  uploadWord?(name:string,bytes:Uint8Array):Promise<string>;
+  readBlock?(id:string):Promise<NotionBlock>;
+  replaceWord?(block:NotionBlock,id:string):Promise<void>;
   editText?(id:string,type:string,runs:unknown[]):Promise<void>;
   query(dataSourceId: string, body: QueryBody): Promise<NotionList<NotionPage>>;
   getPage(id: string): Promise<NotionPage>;
@@ -36,6 +40,30 @@ export class UpstreamError extends Error {
 const NOTION_VERSION = '2025-09-03';
 
 export class HttpNotion implements NotionClient {
+  async readWord(block:NotionBlock){
+    const url=new URL(block.file.file.url);
+    if(url.protocol!=='https:' || !/(^|\.)(amazonaws\.com|notion\.so|notion\.com|notion-static\.com)$/.test(url.hostname))throw new UpstreamError(400,'file_source');
+    const res=await this.fetcher(url.href,{redirect:'error'});
+    if(!res.ok||Number(res.headers.get('Content-Length'))>5_000_000)throw new UpstreamError(400,'file_read');
+    const bytes=new Uint8Array(await res.arrayBuffer());
+    if(bytes.length>5_000_000)throw new UpstreamError(400,'file_size');
+    return bytes;
+  }
+  async uploadWord(name:string,bytes:Uint8Array){
+    const mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const upload=await this.call<{id:string}>('POST','/file_uploads',{mode:'single_part',filename:name,content_type:mime});
+    const form=new FormData();
+    form.append('file',new Blob([new Uint8Array(bytes)],{type:mime}),name);
+    const response=await this.fetcher('https://api.notion.com/v1/file_uploads/'+upload.id+'/send',{
+      method:'POST',headers:{Authorization:'Bearer '+this.token,'Notion-Version':NOTION_VERSION},body:form
+    });
+    if(!response.ok || (await response.json<{status:string}>()).status!=='uploaded')throw new UpstreamError(response.status,'upload_failed');
+    return upload.id;
+  }
+  async readBlock(id:string){return this.call<NotionBlock>('GET','/blocks/'+encodeURIComponent(id))}
+  async replaceWord(block:NotionBlock,id:string){
+    await this.call('PATCH','/blocks/'+encodeURIComponent(block.id),{file:{name:block.file.name,file_upload:{id}}});
+  }
   async editText(id:string,type:string,runs:unknown[]){
     await this.call('PATCH','/blocks/'+encodeURIComponent(id),{[type]:{rich_text:runs}});
   }

@@ -1,3 +1,4 @@
+import { openWord } from './word.ts';
 import {
   AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, kstDate, kstRange,
   normalizeStatus, parseCreate, parsePatch,
@@ -345,8 +346,55 @@ export function createApp(deps: Deps) {
     return { data: r.results.map((p) => toRecord(p, kind)), nextCursor: r.has_more ? r.next_cursor : null };
   }
 
-  const canEdit = (b:NotionBlock) => ['paragraph','heading_1','heading_2','heading_3','bulleted_list_item','numbered_list_item','to_do','quote','toggle','callout'].includes(b.type)
-    && b[b.type]?.rich_text?.length===1 && b[b.type].rich_text[0].type==='text' && !b[b.type].rich_text[0].text?.link;
+  const isWord=(b:NotionBlock)=>b.type==='file'&&b.file?.type==='file'&&/\.docx$/i.test(b.file.name);
+  const isMeeting=(title:string)=>/회의록|녹취|녹음/.test(title);
+  async function digest(bytes:Uint8Array){
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes))),x=>x.toString(16).padStart(2,'0')).join('');
+  }
+  async function wordFile(pageId:string,id:string,input?:unknown){
+    const n=deps.notion;
+    const page=await pageIn(pageId,deps.ds.journal);
+    if(!isMeeting(toRecord(page,'journal',true).title))throw new HttpError(403,'DENIED','회의 기록을 확인하세요.');
+    const {blocks}=await allBlocks(page.id,2);
+    const file=blocks.find(b=>b.id===id&&isWord(b));
+    if(!file||!n.readWord)throw new HttpError(404,'NOT_FOUND','첨부된 Word 파일을 찾지 못했습니다.');
+    let bytes=await n.readWord(file);
+    let version=await digest(bytes);
+    let doc;
+    try{doc=openWord(bytes)}catch{throw new HttpError(422,'INVALID','파일 구조를 안전하게 읽을 수 없습니다. 원본은 그대로 유지됩니다.')}
+    if(input!==undefined){
+      const a=input as {version:string;changes:[number,string][]};
+      const conflict=()=>new HttpError(409,'CONFLICT','파일이 변경됐습니다. 입력을 복사하고 다시 열어 주세요.');
+      if(!a||a.version!==version)throw conflict();
+      const invalid=()=>new HttpError(400,'INVALID','파일 수정 내용을 확인해 주세요.');
+      if(!n.readBlock||!n.uploadWord||!n.replaceWord||!Array.isArray(a.changes)||!a.changes.length)throw invalid();
+      const changes=new Map<number,string>();
+      for(const pair of a.changes){
+        if(!Array.isArray(pair)||pair.length!==2)throw invalid();
+        const [i,value]=pair;
+        if(!Number.isInteger(i)||i<0||i>=doc.cells.length||changes.has(i)||typeof value!=='string'||!value.length||/[\u0000-\u0008\u000B-\u001F\uFFFE\uFFFF]/.test(value))throw invalid();
+        changes.set(i,value);
+      }
+      let updated;
+      try{updated=doc.patch(changes)}catch{throw new HttpError(422,'INVALID','Word 서식을 검증하지 못해 저장하지 않았습니다.')}
+      if(updated.length>5_000_000)throw invalid();
+      const upload=await n.uploadWord(file.file.name,updated);
+      const latest=await n.readBlock(file.id);
+      if(!isWord(latest)||latest.archived||latest.in_trash||latest.parent?.page_id!==page.id||latest.last_edited_time!==file.last_edited_time||await digest(await n.readWord(latest))!==version)throw conflict();
+      await n.replaceWord(latest,upload);
+      try{
+        bytes=await n.readWord(await n.readBlock(file.id));
+        version=await digest(bytes);
+        if(version!==await digest(updated))throw Error();
+        doc=openWord(bytes);
+      }catch{throw new HttpError(502,'UPSTREAM','파일 교체 후 검증하지 못했습니다. 다시 열어 저장 결과를 확인하세요.')}
+    }
+    let binary='';
+    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    return {data:{version,cells:doc.cells,separators:doc.separators,content:btoa(binary)}};
+  }
+
+  const canEdit=(b:NotionBlock)=>b.type!=='divider'&&Array.isArray(b[b.type]?.rich_text)&&toBody([b]).length>0;
   async function revision(page:NotionPage, blocks:NotionBlock[]) {
     const bytes=new TextEncoder().encode(JSON.stringify([page.last_edited_time,toRecord(page,'journal',true),blocks.map(b=>[b.id,b.last_edited_time,blockText(b)])]));
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -356,7 +404,7 @@ export function createApp(deps: Deps) {
     if(!a || typeof a.version!=='string')throw new HttpError(400,'INVALID','회의록을 다시 열어 주세요.');
     const page=await pageIn(id,deps.ds.journal);
     const original=toRecord(page,'journal',true);
-    if(!original.title.includes('회의록'))throw new HttpError(403,'DENIED','회의록만 변경할 수 있습니다.');
+    if(!isMeeting(original.title)||(deleting&&!original.title.includes('회의록')))throw new HttpError(403,'DENIED','회의록만 변경할 수 있습니다.');
     const {blocks}=await allBlocks(page.id,2);
     if(a.version!==await revision(page,blocks))throw new HttpError(409,'CONFLICT','다른 곳에서 변경됐습니다. 입력을 복사한 뒤 취소하고 최신 내용을 확인하세요.');
     if(deleting){
@@ -369,15 +417,46 @@ export function createApp(deps: Deps) {
     const invalid=()=>new HttpError(400,'INVALID','입력값과 글자 수를 확인하세요.');
     if(typeof a.block==='string'){
       const b=blocks.find(x=>x.id===a.block);
-      if(!b||!canEdit(b)||typeof a.text!=='string'||!a.text.trim()||a.text.length>2000||!deps.notion.editText)throw invalid();
-      const runs=rich(a.text).map(t=>({...t,annotations:b[b.type].rich_text[0].annotations}));
+      if(!b||!canEdit(b)||typeof a.text!=='string'||!a.text.trim()||a.text.length>19000||!deps.notion.editText)throw invalid();
+      const old=blockText(b),next=a.text;
+      let left=0,right=0;
+      while(left<Math.min(old.length,next.length)&&old[left]===next[left])left++;
+      if(left&&/[\uD800-\uDBFF]/.test(old[left-1]))left--;
+      while(right<Math.min(old.length,next.length)-left&&old[old.length-1-right]===next[next.length-1-right])right++;
+      if(right&&/[\uDC00-\uDFFF]/.test(old[old.length-right]))right--;
+      const runs:unknown[]=[];
+      function add(content:string,r:any){
+        while(content){
+          let size=Math.min(2000,content.length);
+          if(/[\uD800-\uDBFF]/.test(content[size-1]))size--;
+          if(!size)throw invalid();
+          runs.push({type:'text',text:{content:content.slice(0,size),link:r.text?.link??null},annotations:r.annotations});
+          content=content.slice(size);
+        }
+      }
+      let pos=0,inserted=false;
+      for(const run of b[b.type].rich_text){
+        const t:string=run.plain_text??run.text?.content??'';
+        const end=pos+t.length;
+        if(run.type!=='text'&&(end<=left||pos>=old.length-right)){
+          if(!inserted&&pos>=left){add(next.slice(left,next.length-right),{});inserted=true}
+          runs.push({type:run.type,[run.type]:run[run.type],annotations:run.annotations});
+        }else{
+          add(t.slice(0,Math.max(0,left-pos)),run);
+          if(!inserted&&(end>left||end===old.length)){add(next.slice(left,next.length-right),run);inserted=true}
+          add(t.slice(Math.max(0,old.length-right-pos)),run);
+        }
+        pos=end;
+      }
+      if(!inserted)add(next.slice(left,next.length-right),{});
+      if(runs.length>100)throw invalid();
       await deps.notion.editText(b.id,b.type,runs);
     }else{
       const props:Record<string,unknown>={};
       for(const [key,value] of Object.entries(a)){
         if(key==='version')continue;
         if(typeof value!=='string'||value.length>2000)throw invalid();
-        if(key==='title'&&value.trim()&&value.length<=300&&value.includes('회의록'))props['일지명']={title:rich(value.trim())};
+        if(key==='title'&&value.trim()&&value.length<=300&&isMeeting(value))props['일지명']={title:rich(value.trim())};
         else if(key==='date'&&isIsoDate(value))props['업무일']={date:{start:value}};
         else if(key==='summary'||key==='important')props[key==='summary'?'핵심 요약':'중요사항']={rich_text:rich(value)};
         else throw invalid();
@@ -396,7 +475,7 @@ export function createApp(deps: Deps) {
     const parent = norm(page.parent.data_source_id!);
     const kind = RECORD_KINDS.find((k) => norm(deps.ds[k]) === parent)!;
     const { blocks, complete } = await allBlocks(page.id, 2);
-    return { data: { ...toRecord(page, kind, true), version: await revision(page,blocks), blocks: blocks.flatMap(b=>toBody([b]).map(x=>({...x,id:b.id,editable:canEdit(b)}))), bodyComplete: complete } };
+    return { data: { ...toRecord(page, kind, true), files:kind==='journal'?blocks.filter(isWord).map(b=>({id:b.id,name:b.file.name})):[], version: await revision(page,blocks), blocks: blocks.flatMap(b=>toBody([b]).map(x=>({...x,id:b.id,editable:canEdit(b)}))), bodyComplete: complete } };
   }
 
   async function calendar(url: URL, req: Request, who: Identity) {
@@ -506,17 +585,20 @@ export function createApp(deps: Deps) {
       if (ident.viaCookie && writing && !knownOrigin) throw new HttpError(403, 'FORBIDDEN_ORIGIN', '허용되지 않은 출처입니다.');
       if (ident.setCookie) headers['Set-Cookie'] = ident.setCookie;
 
+      const filePath=url.pathname.match(/^\/api\/records\/([a-fA-F0-9-]+)\/files\/([a-fA-F0-9-]+)$/);
       let body: unknown;
       if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
         const raw = await req.text();
-        if (raw.length > 20_000) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
+        if (raw.length > (filePath?250_000:20_000)) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
         try { body = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'BAD_REQUEST', 'JSON 형식이 아닙니다.'); }
       }
 
       const path = url.pathname.slice(5).split('/').filter(Boolean);
       const route = `${req.method} ${path[0] ?? ''}${path.length > 1 ? '/:id' : ''}`;
       let out: Out;
-      switch (route) {
+      if(filePath&&(req.method==='GET'||req.method==='PATCH')){
+        out=await wordFile(filePath[1],filePath[2],req.method==='GET'?undefined:body);
+      }else switch (route) {
         case 'GET me': out = { data: { allowed: true, name: who.name, areas: AREAS, calendarIds: deps.calendars.length, session: ident.viaCookie } }; break;
         case 'GET home': { const r = await home(url); out = ident.viaCookie ? r : { ...r, data: legacyHome(r.data) }; break; }
         case 'GET tasks': out = await listTasks(url); break;
