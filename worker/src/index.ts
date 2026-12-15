@@ -19,7 +19,7 @@ export interface Env {
 const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 let cached: { key: string; app: (r: Request) => Promise<Response> } | null = null;
 
-/** Security headers for the HTML shell (assets that reach the Worker; plain static files are served by the platform). */
+/** Security headers for the app shell and static files (wrangler.toml sets run_worker_first). */
 const PAGE_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',

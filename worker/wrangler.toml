@@ -6,10 +6,12 @@ send_metrics = false
 
 # The web app (web/dist, built with VITE_BASE=/) is served from the same origin as the API, so login can use an
 # HttpOnly SameSite=Strict session cookie that Safari/iOS does not block as third-party (DEV-10).
-# Build it before deploying:  npm run build:worker   (see docs/SETUP.md)
+# Build it before deploying (repo root):  VITE_GOOGLE_CLIENT_ID=<client id> npm run build   (see docs/SETUP.md)
+# run_worker_first: every request passes through the Worker so the page gets security headers (nosniff, no framing).
 [assets]
 directory = "../web/dist"
 binding = "ASSETS"
+run_worker_first = true
 
 # Login sessions (Workers KV, free tier). Values are sha256(session id) → identity + expiry; no tokens are stored.
 [[kv_namespaces]]
