@@ -283,12 +283,58 @@ export function createApp(deps: Deps) {
     return { data: r.results.map((p) => toRecord(p, kind)), nextCursor: r.has_more ? r.next_cursor : null };
   }
 
+  const canEdit = (b:NotionBlock) => ['paragraph','heading_1','heading_2','heading_3','bulleted_list_item','numbered_list_item','to_do','quote','toggle','callout'].includes(b.type)
+    && b[b.type]?.rich_text?.length===1 && b[b.type].rich_text[0].type==='text' && !b[b.type].rich_text[0].text?.link;
+  async function revision(page:NotionPage, blocks:NotionBlock[]) {
+    const bytes=new TextEncoder().encode(JSON.stringify([page.last_edited_time,toRecord(page,'journal',true),blocks.map(b=>[b.id,b.last_edited_time,blockText(b)])]));
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  async function editMeeting(id:string, input:unknown, deleting:boolean){
+    const a=input as Record<string,unknown>;
+    if(!a || typeof a.version!=='string')throw new HttpError(400,'INVALID','회의록을 다시 열어 주세요.');
+    const page=await pageIn(id,deps.ds.journal);
+    const original=toRecord(page,'journal',true);
+    if(!original.title.includes('회의록'))throw new HttpError(403,'DENIED','회의록만 변경할 수 있습니다.');
+    const {blocks}=await allBlocks(page.id,2);
+    if(a.version!==await revision(page,blocks))throw new HttpError(409,'CONFLICT','다른 곳에서 변경됐습니다. 입력을 복사한 뒤 취소하고 최신 내용을 확인하세요.');
+    if(deleting){
+      if(a.confirm!==true)throw new HttpError(400,'INVALID','삭제 확인이 필요합니다.');
+      const result=await deps.notion.trashPage(page.id);
+      if(!result.in_trash&&!result.archived)throw new HttpError(502,'UPSTREAM','휴지통 이동을 확인하지 못했습니다.');
+      return {data:{id:page.id}};
+    }
+    const rich=(content:string)=>content?[{type:'text',text:{content}}]:[];
+    const invalid=()=>new HttpError(400,'INVALID','입력값과 글자 수를 확인하세요.');
+    if(typeof a.block==='string'){
+      const b=blocks.find(x=>x.id===a.block);
+      if(!b||!canEdit(b)||typeof a.text!=='string'||!a.text.trim()||a.text.length>2000||!deps.notion.editText)throw invalid();
+      const runs=rich(a.text).map(t=>({...t,annotations:b[b.type].rich_text[0].annotations}));
+      await deps.notion.editText(b.id,b.type,runs);
+    }else{
+      const props:Record<string,unknown>={};
+      for(const [key,value] of Object.entries(a)){
+        if(key==='version')continue;
+        if(typeof value!=='string'||value.length>2000)throw invalid();
+        if(key==='title'&&value.trim()&&value.length<=300&&value.includes('회의록'))props['일지명']={title:rich(value.trim())};
+        else if(key==='date'&&isIsoDate(value))props['업무일']={date:{start:value}};
+        else if(key==='summary'||key==='important')props[key==='summary'?'핵심 요약':'중요사항']={rich_text:rich(value)};
+        else throw invalid();
+      }
+      if(!Object.keys(props).length)throw invalid();
+      await deps.notion.updatePage(page.id,props);
+    }
+    const out=await recordDetail(id), d=out.data;
+    const values:Record<string,unknown>={title:d.title,date:d.date,summary:d.summary,important:d.fields?.['중요사항']??''};
+    if(a.block ? !d.blocks.some(b=>b.id===a.block&&b.text===a.text) : Object.entries(values).some(([k,v])=>k in a&&v!==a[k]))
+      throw new HttpError(502,'UPSTREAM','저장 결과를 확인할 수 없습니다. 다시 조회하세요.');
+    return out;
+  }
   async function recordDetail(id: string) {
     const page = await pageIn(id, deps.ds.journal, deps.ds.knowledge, deps.ds.decision);
     const parent = norm(page.parent.data_source_id!);
     const kind = RECORD_KINDS.find((k) => norm(deps.ds[k]) === parent)!;
     const { blocks, complete } = await allBlocks(page.id, 2);
-    return { data: { ...toRecord(page, kind, true), blocks: toBody(blocks), bodyComplete: complete } };
+    return { data: { ...toRecord(page, kind, true), version: await revision(page,blocks), blocks: blocks.flatMap(b=>toBody([b]).map(x=>({...x,id:b.id,editable:canEdit(b)}))), bodyComplete: complete } };
   }
 
   async function calendar(url: URL, req: Request, who: Identity) {
@@ -380,6 +426,10 @@ export function createApp(deps: Deps) {
         case 'GET projects/:id': out = await projectDetail(path[1]); break;
         case 'POST records/:id': if (path[1] !== 'search' || path.length > 2) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
           out = await searchRecords(body); break;
+        case 'DELETE records/:id':
+        case 'PATCH records/:id':
+          if(path.length!==2)throw new HttpError(404,'NOT_FOUND','잘못된 경로입니다.');
+          out=await editMeeting(path[1],body,req.method==='DELETE');break;
         case 'GET records/:id': out = await recordDetail(path[1]); break;
         case 'GET calendar': out = await calendar(url, req, who); break;
         default: throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');

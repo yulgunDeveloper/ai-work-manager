@@ -19,6 +19,7 @@ export interface QueryBody {
 }
 
 export interface NotionClient {
+  editText?(id:string,type:string,runs:unknown[]):Promise<void>;
   query(dataSourceId: string, body: QueryBody): Promise<NotionList<NotionPage>>;
   getPage(id: string): Promise<NotionPage>;
   createPage(dataSourceId: string, properties: Record<string, any>, children?: any[]): Promise<NotionPage>;
@@ -35,6 +36,9 @@ export class UpstreamError extends Error {
 const NOTION_VERSION = '2025-09-03';
 
 export class HttpNotion implements NotionClient {
+  async editText(id:string,type:string,runs:unknown[]){
+    await this.call('PATCH','/blocks/'+encodeURIComponent(id),{[type]:{rich_text:runs}});
+  }
   constructor(private token: string, private fetcher: typeof fetch = fetch) {}
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
