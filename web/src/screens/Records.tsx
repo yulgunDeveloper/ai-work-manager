@@ -118,12 +118,113 @@ export function Records({ route }: { route: Route }) {
   );
 }
 
-type RD = RecordItem & { version:string; fields: Record<string, string>; blocks: { id:string; editable:boolean; type: string; text: string; checked?: boolean }[]; bodyComplete: boolean };
+type RD = RecordItem & { files?:Attachment[]; version:string; fields: Record<string, string>; blocks: { id:string; editable:boolean; type: string; text: string; checked?: boolean }[]; bodyComplete: boolean };
 
 function fit(el:HTMLTextAreaElement|null){
   if(!el)return;
   el.style.height='auto';
   el.style.height=(el.scrollHeight+2)+'px';
+}
+
+type Attachment={id:string;name:string};
+type Doc={version:string;cells:string[];separators:string[];content:string};
+type Part={id:string;text:string;heading:boolean;tab?:boolean};
+function sections(parts:Part[]){
+  const groups:Part[][]=[];
+  for(const part of parts){
+    const last=groups.at(-1);
+    if(!last||part.heading||last[0].heading)groups.push([part]);
+    else last.push(part);
+  }
+  return groups;
+}
+function joined(group:Part[]){
+  return group.map((p,i)=>(i?(p.tab?'\t':'\n'):'')+p.text).join('');
+}
+function Fields({groups}:{groups:Part[][]}){
+  return <div style={{display:'grid',gap:10,gridTemplateColumns:'minmax(0,1fr)'}}>
+    {groups.map((group,i)=>{
+      const first=group[0],label=first.heading?'소제목':groups[i-1]?.[0].heading?groups[i-1][0].text+' 내용':'본문';
+      return <textarea key={first.id} aria-label={label} name={'section-'+first.id} defaultValue={joined(group)}
+        ref={fit} onInput={e=>fit(e.currentTarget)} rows={1} required
+        style={{width:'100%',minHeight:44,lineHeight:1.65,fontWeight:first.heading?700:400,tabSize:4}}/>;
+    })}
+  </div>;
+}
+function changedText(groups:Part[][],form:FormData){
+  const edits=new Map<string,string>();
+  for(const group of groups){
+    const next=String(form.get('section-'+group[0].id)??'');
+    if(next===joined(group))continue;
+    // Split only at original block boundaries. Extra lines belong to the last block.
+    let rest=next;
+    for(let i=0;i<group.length;i++){
+      const part=group[i],after=group[i+1];
+      let end=rest.length;
+      if(after){
+        const separator=after.tab?'\t':'\n';
+        let offset=0;
+        for(let j=0;j<part.text.split(separator).length;j++){
+          end=rest.indexOf(separator,offset);
+          if(end<0)throw Error('문단 구분을 유지해 주세요. 기존 줄바꿈과 화자 사이의 탭을 확인하세요.');
+          offset=end+1;
+        }
+      }
+      const text=rest.slice(0,end);
+      rest=rest.slice(end+1);
+      if(text!==part.text){
+        if(!text.trim())throw Error('비어 있는 문단을 확인하세요.');
+        edits.set(part.id,text);
+      }
+    }
+  }
+  return edits;
+}
+function WordForm({page,file,close}:{page:string;file:Attachment;close:()=>void}){
+  const path='records/'+page+'/files/'+file.id;
+  const q=useApi<Doc>(path);
+  const [saved,setSaved]=useState<Doc>();
+  const [snapshot,setSnapshot]=useState<Doc>();
+  const [dirty,setDirty]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const {toast,refresh}=useApp();
+  useUnsaved(dirty);
+  const doc=snapshot??saved??q.data;
+  const groups=sections(doc?.cells.map((text,i)=>({id:String(i),text,heading:doc.separators[i]==='heading',tab:doc.separators[i]==='tab'}))??[]);
+  async function save(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    if(!doc||busy)return;
+    setError('');
+    try{
+      const changes=Array.from(changedText(groups,new FormData(e.currentTarget)),([i,v])=>[Number(i),v]);
+      if(!changes.length)return setError('변경된 내용이 없습니다.');
+      setBusy(true);
+      const result=await api<Doc>(path,{method:'PATCH',body:{version:doc.version,changes}});
+      setSaved(result.data);setSnapshot(undefined);setDirty(false);
+      refresh();toast('Notion 첨부파일을 저장하고 다시 확인했습니다.','ok');
+    }catch(e){setError(e instanceof Error?e.message:'저장하지 못했습니다.')}
+    finally{setBusy(false)}
+  }
+  return <form onSubmit={save} onInput={()=>{setSnapshot(doc??undefined);setDirty(true);setError('')}}>
+    <h3 style={{overflowWrap:'anywhere'}}>{file.name}</h3>
+    <p className="hint">이 Word 파일에만 저장됩니다. Notion 페이지 본문과 다른 첨부파일은 유지됩니다.</p>
+    <div style={{position:'sticky',top:0,zIndex:2,paddingBlock:8,background:'var(--surface)'}}>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        <button className="btn btn-primary" disabled={!dirty||busy}>{busy?'검증 중…':'파일 저장'}</button>
+        <button type="button" className="btn" disabled={busy} onClick={()=>{if(!dirty||confirmLeave())close()}}>{dirty?'취소':'닫기'}</button>
+        {doc&&!dirty&&<button className="btn" type="button" style={{color:'var(--info)'}} onClick={()=>{
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(doc.content),c=>c.charCodeAt(0))],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
+          link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        }}>다운로드</button>}
+      </div>
+      {error&&<p role="alert">{error}</p>}
+      {saved&&!dirty&&<p role="status">Notion 파일 저장 및 확인 완료</p>}
+    </div>
+    {q.error&&!doc&&<ErrorNote error={q.error} onRetry={q.reload}/>}
+    {doc?<fieldset key={doc.version} disabled={busy} style={{minWidth:0,padding:0,border:0}}><Fields groups={groups}/></fieldset>:q.loading&&<Skeleton rows={5}/>}
+  </form>
 }
 
 function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;busy:boolean;edit:RD|null;setEdit:(value:RD|null)=>void}){
@@ -135,7 +236,8 @@ function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;b
   const start=(x:RD|null)=>{setDirty(false);setEdit(x);setError('')};
   const current=edit||record;
   const initial={title:current.title,date:current.date||'',summary:current.summary||'',important:current.fields['중요사항']||''};
-  const paragraphs=current.blocks.filter(b=>b.editable);
+  const groups=sections(current.blocks.filter(b=>b.type!=='divider').map(b=>({id:b.id,text:b.text,heading:b.type.startsWith('h')||/^(?:[①-⑳0-9. 📌☐]*)?(?:할\s*일|결정\s*사항|후속\s*조치|중요\s*사항)[:：]?$/.test(b.text.trim())})));
+  const marker=current.title.includes('회의록')?'회의록':current.title.includes('녹취')?'녹취록':'녹음';
   async function write(updates:Record<string,unknown>[],remove=false){
     if(pending)return;
     if(remove&&!window.confirm('「'+current.title+'」 회의록과 첨부파일을 Notion 휴지통으로 이동할까요? 연결된 할 일은 유지됩니다.'))return;
@@ -151,7 +253,7 @@ function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;b
           saved++;
         }
       }
-      start(null);if(remove)go(base);refresh();toast(remove?'휴지통으로 이동했습니다.':'회의록을 저장했습니다.','ok');
+      start(null);if(remove)go(base);refresh();toast(remove?'휴지통으로 이동했습니다.':'Notion 본문을 저장했습니다.','ok');
     }catch(e){setError((saved?'일부 변경만 저장됐습니다. ':'')+(e instanceof Error?e.message:'처리 결과를 다시 확인하세요.'))}
     finally{setPending(false)}
   }
@@ -161,23 +263,23 @@ function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;b
     const changes:Record<string,string>={};
     for(const [key,old] of Object.entries(initial)){
       let value=String(form.get(key));
-      if(key==='title'){value=value.trim();if(!value)return setError('제목을 입력하세요.');if(!value.includes('회의록'))value+=' 회의록'}
+      if(key==='title'){value=value.trim();if(!value)return setError('제목을 입력하세요.');if(!/회의록|녹취|녹음/.test(value))value+=' '+marker}
       if(value!==old)changes[key]=value;
     }
     const updates:Record<string,string>[]=Object.keys(changes).length?[changes]:[];
-    for(const b of paragraphs){
-      const text=form.get('body-'+b.id);
-      if(typeof text!=='string'||text===b.text)continue;
-      if(!text.trim()||text.length>2000)return setError('각 문단은 1~2,000자로 입력하세요.');
-      updates.push({block:b.id,text});
-    }
+    try{
+      for(const [block,text] of changedText(groups,form)){
+        if(text.length>19000)return setError('한 문단은 19,000자 이내로 입력하세요.');
+        updates.push({block,text});
+      }
+    }catch(e){return setError((e as Error).message)}
     if(!updates.length)return setError('변경된 내용이 없습니다.');
     void write(updates)
   }
   return <div style={{marginBlock:12}}>
     {!edit?<div style={{display:'flex',gap:8}}>
-      <button className="btn" disabled={pending||busy} onClick={()=>start(record)}>수정</button>
-      <button className="btn" style={{color:'#C62828'}} disabled={pending||busy} onClick={()=>write([{confirm:true}],true)}>삭제</button>
+      <button className="btn" disabled={pending||busy} onClick={()=>start(record)}>본문 수정</button>
+      {record.title.includes('회의록')&&<button className="btn" style={{color:'#C62828'}} disabled={pending||busy} onClick={()=>write([{confirm:true}],true)}>삭제</button>}
     </div>:<form onSubmit={submit}>
       <fieldset disabled={pending} style={{border:0,minWidth:0,padding:0}}>
         <div onInput={()=>setDirty(true)} style={{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:12,marginBlock:12}}>
@@ -186,15 +288,9 @@ function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;b
             <label>핵심 요약<textarea ref={fit} onInput={e=>fit(e.currentTarget)} style={{width:'100%'}} name="summary" rows={5} maxLength={2000} defaultValue={initial.summary}/></label>
             <label>중요사항<textarea ref={fit} onInput={e=>fit(e.currentTarget)} style={{width:'100%'}} name="important" rows={4} maxLength={2000} defaultValue={initial.important}/></label>
           {current.blocks.length>0&&<strong>본문</strong>}
-          {current.blocks.map((b,i)=>b.editable?
-            <textarea key={b.id} name={'body-'+b.id} aria-label={'본문 '+(i+1)} rows={1} required maxLength={2000}
-              ref={fit} onInput={e=>fit(e.currentTarget)} defaultValue={b.text}
-              style={{width:'100%',minHeight:44,lineHeight:1.6,fontWeight:b.type.startsWith('h')?700:400}}/>
-            :b.type==='divider'?<hr key={b.id}/>:<div key={b.id} style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>
-              {highlight(b.text,true)} <small className="hint">읽기 전용</small>
-            </div>)}
+          <Fields groups={groups}/>
         </div>
-        <p className="hint">제목에 ‘회의록’이 자동으로 유지됩니다. 읽기 전용 문단과 첨부 문서는 노션 원본에서 수정하세요.</p>
+        <p className="hint">Notion 페이지 본문을 수정합니다. Word 문서는 파일 수정 버튼에서 변경하세요.</p>
         {!current.bodyComplete&&<p className="hint">본문 일부만 표시됩니다.</p>}
         <button className="btn" type="submit">{pending?'저장 중…':'저장'}</button>{' '}
         <button className="btn" type="button" onClick={()=>{if(!dirty||confirmLeave()){start(null);refresh()}}}>취소</button>
@@ -207,7 +303,8 @@ function MeetingActions({record,base,busy,edit,setEdit}:{record:RD;base:string;b
 function RecordDetail({ id, base }: { id: string; base: string }) {
   const q = useApi<RD>(`records/${id}`);
   const r = q.data;
-  const meeting = r?.kind === 'journal' && r.title.includes('회의록');
+  const meeting = r?.kind === 'journal' && /회의록|녹취|녹음/.test(r.title);
+  const [file,setFile]=useState<Attachment>();
   const [edit,setEdit]=useState<RD|null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -249,7 +346,7 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
             <div className="row-meta"><span className="meta">{RECORD_LABEL[r.kind]}</span>{r.area && <span className="meta">{r.area}</span>}{r.date && <span className="meta">{highlight(r.date,meeting)}</span>}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <h2 style={{ flex: 1, minWidth: 0, wordBreak: 'keep-all', overflowWrap: 'anywhere' }}>{highlight(r.title,meeting)}</h2>
-              {meeting && !edit && (
+              {meeting && !edit && !file && (
                 <button type="button" className="btn" disabled={saving || q.loading} onClick={download}
                   style={{ flex: 'none', color: 'var(--info)', padding: '6px 10px', fontSize: 'var(--fs-sm)' }}
                   title="화면 내용을 Word 문서로 다운로드">
@@ -258,12 +355,18 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
                 </button>
               )}
             </div>
-            {meeting && !edit && <p className="hint">화면의 요약과 본문을 Word 파일로 받습니다. 최종 회의록과 녹취록은 노션 원본·첨부에서 받으세요.</p>}
+            {meeting && !edit && !file && <p className="hint">화면의 요약과 본문을 Word 파일로 받습니다. 첨부 원본은 파일 수정 화면에서 받을 수 있습니다.</p>}
             {failed && <p role="alert">저장하지 못했습니다. 다시 시도해 주세요.</p>}
           </div>
-          {meeting && r.version && <MeetingActions edit={edit} setEdit={setEdit} record={r} base={base} busy={q.loading||saving}/> }
+          {meeting&&!edit&&!file&&<div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+            {r.files?.map(f=><button key={f.id} type="button" className="btn" title={f.name} style={{color:'var(--info)',whiteSpace:'normal',overflowWrap:'anywhere'}} onClick={()=>setFile(f)}>
+              {/녹취|녹음|전사/.test(f.name)?'녹취록':f.name.includes('회의록')?'회의록':f.name} 파일 수정
+            </button>)}
+          </div>}
+          {file&&<WordForm key={file.id} page={r.id} file={file} close={()=>setFile(undefined)}/>}
+          {!file&&meeting && r.version && <MeetingActions edit={edit} setEdit={setEdit} record={r} base={base} busy={q.loading||saving}/> }
           {r.fields['신뢰 상태'] === 'AI 보충' && <p className="callout warn"><span>AI 보충</span>회사에서 확인된 사실이 아니라 AI가 보충한 설명입니다.</p>}
-          {!edit&&<>
+          {!file&&!edit&&<>
           <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{highlight(k,meeting)}</dt><dd>{highlight(v,meeting)}</dd></div>)}</dl>
           <div className="doc">
             {r.blocks.map((b, i) => {
