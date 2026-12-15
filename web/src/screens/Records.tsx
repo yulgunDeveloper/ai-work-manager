@@ -209,7 +209,7 @@ function Editor({record,base}:{record:RD;base:string}){
   const pivot=r.blocks.findIndex(b=>/녹취|녹음.*전사|대화 전문|화자별 전사문/.test(b.text)&& (b.type.startsWith('h')||b.text.length<30&&/^(?:#*\s*)?(?:원본\s*)?녹취록/.test(b.text)));
   const split=pivot>0;
   const transcript=split?part===1:/녹취|녹음/.test(r.title)&&!r.title.includes('회의록');
-  const meta={title:r.title,date:r.date||'',summary:r.summary||'',important:r.fields['중요사항']||''};
+  const meta={title:r.title,date:r.date||''};
   const fields=()=>Array.from(form.current!.querySelectorAll<HTMLElement>('[data-block]'));
   function mark(el:HTMLElement){changed.current.add(el.dataset.block!);setDirty(true)}
   function format(color?:string){
@@ -277,9 +277,6 @@ function Editor({record,base}:{record:RD;base:string}){
         for(const run of runs)run.text.split('\n').forEach((text,i)=>lines.push(new TextRun({text,break:i?1:0,bold:heading||run.bold,color:palette[run.color],size:heading?26:21})));
         children.push(new Paragraph({children:lines,spacing:{after:120}}));
       }
-      if(!transcript||!split){
-        for(const [k,label] of [['summary','핵심 요약'],['important','중요사항']])if(value(k))paragraph(automatic(label+' · '+value(k)));
-      }
       for(const el of fields().filter(e=>!e.closest('[hidden]'))){
         const runs=read(el);
         if(!runs.length)continue;
@@ -295,12 +292,10 @@ function Editor({record,base}:{record:RD;base:string}){
   return <div ref={form} key={epoch} className="paperEditor" onInput={()=>setDirty(true)}>
     <style>{`
     .paperEditor{background:white;color:#192637;color-scheme:light;border-radius:12px;padding:12px;min-width:0}
-    .paperEditor input,.paperEditor textarea{color:#111;background:white;width:100%;border:1px solid #e2e7ee;border-radius:7px;padding:8px;font:inherit;min-width:0}
-    .paperEditor textarea{resize:vertical;min-height:64px;field-sizing:content}
+    .paperEditor input{color:#111;background:white;width:100%;border:1px solid #e2e7ee;border-radius:7px;padding:8px;font:inherit;min-width:0}
     .paperEditor button{font-size:13px;border-radius:7px;border:1px solid #dde4ec;padding:6px 9px;color:#30425b;background:white;cursor:pointer}
     .paperEditor button:disabled{opacity:.55}
     .paperEditor button[aria-pressed=true],.paperEditor button.save{background:#245bc9;color:white}
-    .paperEditor label{display:block;font-size:13px;margin:10px 0}
     .paperEditor .tools{position:sticky;top:0;z-index:3;background:white;padding:9px 0;border-block:1px solid #e4e9ef}
     .paperEditor .line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
     .paperEditor [data-block]{padding:5px 6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.8;min-height:32px;outline:none;border-radius:5px;color:black}
@@ -320,8 +315,6 @@ function Editor({record,base}:{record:RD;base:string}){
       {split&&['회의록','녹취록'].map((v,i)=><button key={v} aria-pressed={part===i} onClick={()=>select(i)}>{v}</button>)}
     </div>
     <div hidden={split&&transcript}>
-      <label>핵심 요약<textarea disabled={busy} name="summary" defaultValue={meta.summary}/></label>
-      <label>중요사항<textarea disabled={busy} name="important" defaultValue={meta.important}/></label>
       {r.fields['일정 연결']}
     </div>
     <div className="tools">
