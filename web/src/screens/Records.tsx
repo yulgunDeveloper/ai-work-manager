@@ -196,6 +196,96 @@ function read(el:HTMLElement){
   visit(el);
   return out;
 }
+type Row=RD['blocks'][number];
+type Section={key:string;rows:Row[];heading:boolean;after?:string;hidden:boolean;label:string};
+function sections(r:RD,pivot:number,transcript:boolean){
+  const result:Section[]=[];
+  function part(rows:Row[],hidden:boolean,key:string){
+    let title:Row|undefined,body:Row[]=[];
+    function flush(){
+      if(!body.length&&!title&&rows.some(b=>b.type!=='divider'))return;
+      const label=title?.text.split('\n')[0]||'본문';
+      if(title?.text.includes('\n')){
+        const runs=rowRuns(title);
+        body.unshift({...title,text:title.text.slice(label.length+1),runs:sliceRuns(runs,label.length+1)});
+        title={...title,text:label,runs:sliceRuns(runs,0,label.length)};
+      }
+      if(title)result.push({key:title.id,rows:[title],heading:true,hidden,label:'소제목'});
+      result.push({
+        key:body.length?'body-'+body[0].id:'new-'+(title?.id||key),rows:body,heading:false,hidden,after:title?.id,label:label+' 내용'
+      });
+      body=[];
+    }
+    for(const b of rows){
+      if(b.type==='divider')continue;
+      if(b.type.startsWith('h')||/^(?:❗|📌|✅)?\s*(?:중요\s*사항|핵심\s*요약|할\s*일|결정\s*사항)[:：]?$/.test(b.text.trim())){
+        flush();title=b;
+      }else body.push(b);
+    }
+    flush();
+  }
+  if(pivot>0){
+    part(r.blocks.slice(0,pivot),transcript,'minutes');
+    part(r.blocks.slice(pivot),!transcript,'transcript');
+  }else part(r.blocks,false,'end');
+  return result;
+}
+const plain=(text:string):Run=>({text,color:'default',bold:false});
+const prefixOf=(b:Row)=>b.type==='todo'?(b.checked?'☑ ':'☐ '):b.type==='li'?'• ':'';
+function rowRuns(b:Row){
+  const styled=b.runs?.some(p=>p.color!=='default'||p.bold);
+  return styled&&b.runs?b.runs.map(p=>({...p,color:p.color.replace('_background','')})):automatic(b.text);
+}
+function groupRuns(rows:Row[]){
+  return rows.flatMap((b,i)=>[...(i?[plain('\n')]:[]),...(prefixOf(b)?[plain(prefixOf(b))]:[]),...rowRuns(b)]);
+}
+function sliceRuns(runs:Run[],start:number,end=Infinity){
+  let pos=0;
+  return runs.flatMap(r=>{
+    const text=r.text.slice(Math.max(0,start-pos),Math.max(0,end-pos));
+    pos+=r.text.length;
+    return text?[{...r,text}]:[];
+  });
+}
+// Keep untouched Notion blocks and their original formatting at both ends of a change.
+function edits(group:Section,runs:Run[]){
+  const text=runs.map(r=>r.text).join('');
+  if(!group.rows.length)return text?[{block:'',after:group.after,runs}]:[];
+  const rows=group.rows.slice();
+  const same=(a:Run[],b:Run[])=>{
+    const normal=(v:Run[])=>v.flatMap(r=>Array.from(r.text,c=>c+':'+r.color+':'+r.bold));
+    return JSON.stringify(normal(a))===JSON.stringify(normal(b));
+  };
+  let start=0,end=text.length;
+  while(rows.length>1){
+    const old=groupRuns([rows[0]]);
+    const stop=start+old.reduce((n,r)=>n+r.text.length,0);
+    if(stop>end||stop<end&&text[stop]!=='\n'||!same(old,sliceRuns(runs,start,stop)))break;
+    start=Math.min(stop+1,end);rows.shift();
+  }
+  while(rows.length>1){
+    const old=groupRuns([rows.at(-1)!]);
+    const stop=end-old.reduce((n,r)=>n+r.text.length,0);
+    if(stop<start||stop>start&&text[stop-1]!=='\n'||!same(old,sliceRuns(runs,stop,end)))break;
+    end=Math.max(start,stop-1);rows.pop();
+  }
+  return rows.map((b,i)=>{
+    const from=start;
+    let stop=end;
+    if(i<rows.length-1){
+      let cursor=start;
+      for(let n=b.text.split('\n').length;n>0;n--){
+        const next=text.indexOf('\n',cursor);
+        if(next<0||next>=end){stop=end;break}
+        stop=next;cursor=next+1;
+      }
+    }
+    start=Math.min(end,stop+1);
+    const prefix=prefixOf(b);
+    return {block:b.id,runs:sliceRuns(runs,from+(text.startsWith(prefix,from)?prefix.length:0),stop)};
+  });
+}
+
 function Editor({record,base}:{record:RD;base:string}){
   const {refresh,toast}=useApp();
   const [r,setRecord]=useState(record);
@@ -209,6 +299,7 @@ function Editor({record,base}:{record:RD;base:string}){
   const pivot=r.blocks.findIndex(b=>/녹취|녹음.*전사|대화 전문|화자별 전사문/.test(b.text)&& (b.type.startsWith('h')||b.text.length<30&&/^(?:#*\s*)?(?:원본\s*)?녹취록/.test(b.text)));
   const split=pivot>0;
   const transcript=split?part===1:/녹취|녹음/.test(r.title)&&!r.title.includes('회의록');
+  const groups=sections(r,pivot,transcript);
   const meta={title:r.title,date:r.date||''};
   const fields=()=>Array.from(form.current!.querySelectorAll<HTMLElement>('[data-block]'));
   function mark(el:HTMLElement){changed.current.add(el.dataset.block!);setDirty(true)}
@@ -217,7 +308,7 @@ function Editor({record,base}:{record:RD;base:string}){
     if(!sel?.rangeCount||sel.isCollapsed)return setError('본문에서 바꿀 문구를 먼저 선택하세요.');
     const node=sel.getRangeAt(0).commonAncestorContainer;
     const el=fields().find(e=>e.contains(node));
-    if(!el)return setError('한 문단 안에서 문구를 선택해 주세요.');
+    if(!el)return setError('한 항목 안에서 문구를 선택해 주세요.');
     setError('');
     document.execCommand('styleWithCSS',false,'true');
     if(color)document.execCommand('foreColor',false,'#'+color);
@@ -253,8 +344,19 @@ function Editor({record,base}:{record:RD;base:string}){
           const block=el.dataset.block!;
           if(!changed.current.has(block))continue;
           const runs=read(el);
-          if(!block.startsWith('new-'))await patch({block,runs});
-          else if(runs.length)await patch({block:'',runs,after:block==='new-minutes'?r.blocks[pivot-1].id:undefined});
+          const group=groups.find(g=>g.key===block)!;
+          for(const update of edits(group,runs)){
+            const original=r.blocks.find(b=>b.id===update.block);
+            if(original?.type.startsWith('h')&&original.text.includes('\n')){
+              const head=groups.find(g=>g.key===original.id)!;
+              const tail=groups.find(g=>g.key==='body-'+original.id)!;
+              const headRuns=read(fields().find(e=>e.dataset.block===head.key)!);
+              const bodyRuns=read(fields().find(e=>e.dataset.block===tail.key)!);
+              const first=edits(tail,bodyRuns).find(x=>x.block===original.id)?.runs??rowRuns(tail.rows[0]);
+              update.runs=[...headRuns,...(headRuns.length&&first.length?[plain('\n')]:[]),...first];
+            }
+            await patch(update);
+          }
           changed.current.delete(block);
         }
         restore(current);
@@ -280,7 +382,7 @@ function Editor({record,base}:{record:RD;base:string}){
       for(const el of fields().filter(e=>!e.closest('[hidden]'))){
         const runs=read(el);
         if(!runs.length)continue;
-        if(el.dataset.prefix)runs.unshift(...automatic(el.dataset.prefix));
+
         paragraph(runs,el.dataset.heading==='true');
       }
       const link=document.createElement('a');
@@ -303,7 +405,7 @@ function Editor({record,base}:{record:RD;base:string}){
     .paperEditor [data-heading=true]{font-size:18px;margin-top:14px}
     .paperEditor [data-heading=true] *{font-weight:700!important}
     .paperEditor [data-block]:empty:before{content:'본문 입력';color:#687990;pointer-events:none}
-    .paperEditor [data-prefix]:before{content:attr(data-prefix)}
+    .paperEditor [data-heading=false]{border:1px solid #d5dce7;padding:12px;min-height:64px;margin-top:6px;border-radius:9px}
     `}</style>
     <div className="line">
       <input aria-label="제목" name="title" defaultValue={meta.title} disabled={busy} style={{flex:'1 1 135px',fontSize:17,fontWeight:700}}/>
@@ -323,35 +425,33 @@ function Editor({record,base}:{record:RD;base:string}){
         <button disabled={busy} onClick={()=>format()}><b>굵게</b></button>
         <button disabled={busy} onClick={()=>{
           const el=fields().find(e=>e.contains(getSelection()?.anchorNode||null));
-          if(!el)return setError('자동 강조할 문단을 먼저 선택하세요.');
+          if(!el)return setError('자동 강조할 항목을 먼저 선택하세요.');
           draw(el,automatic(read(el).map(p=>p.text).join('')));mark(el);setError('');
-        }}>문단 자동 강조</button>
+        }}>항목 자동 강조</button>
         <button className="save" disabled={busy||!dirty} onClick={()=>save()}>{busy?'처리 중…':'저장'}</button>
         {dirty&&<button disabled={busy} onClick={()=>{if(confirmLeave())restore(record)}}>취소</button>}
       </div>
       {error&&<div role="alert" style={{color:'#C62828'}}>{error}</div>}
     </div>
-    <p style={{fontSize:12,color:'#54657c'}}>본문을 눌러 편집하세요. 문구를 선택한 뒤 색을 바꿀 수 있습니다.</p>
+    <p style={{fontSize:12,color:'#54657c'}}>항목별로 여러 줄을 한 번에 수정하거나 지울 수 있습니다.</p>
     {!r.bodyComplete&&<p role="alert">본문 일부만 불러왔습니다. 전체 내용은 Notion에서 확인하세요.</p>}
-    {[...r.blocks,...(split?['new-minutes','new-end']:['new-end']).map(id=>({id,text:'',type:'p',editable:true,checked:false,runs:undefined}))].map((b,i)=>{
-      const heading=b.type.startsWith('h');
-      const hidden=split&&(b.id==='new-minutes'?transcript:(i>=pivot)!==transcript);
-      if(b.type==='divider')return <hr key={b.id} hidden={hidden}/>;
-      const prefix=b.type==='todo'?(b.checked?'☑ ':'☐ '):b.type==='li'?'• ':'';
-      return <div key={b.id} hidden={hidden} role="textbox" aria-label={!b.id.startsWith('new-')?'본문 '+(i+1):'새 문단'} aria-multiline
-        data-block={b.id} data-heading={heading} data-prefix={prefix} contentEditable={!busy}
+    {groups.map(g=><section key={g.key} hidden={g.hidden}>
+      <div role="textbox" aria-label={g.label} aria-multiline data-block={g.key} data-heading={g.heading} contentEditable={!busy}
         ref={el=>{
           if(!el||el.dataset.ready)return;
           el.dataset.ready='1';
-          const styled=b.runs?.some(p=>p.color!=='default'||p.bold);
-          const runs=styled&&b.runs?b.runs.map(p=>({...p,color:p.color.replace('_background','')})):automatic(b.text);
-          draw(el,runs);
+          draw(el,groupRuns(g.rows));
         }}
         onInput={e=>mark(e.currentTarget)}
         onDrop={e=>e.preventDefault()}
         onPaste={e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}}
-        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();document.execCommand('insertLineBreak')}}}/>;
-    })}
+        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();document.execCommand('insertLineBreak')}}}/>
+      {!g.heading&&<div style={{textAlign:'right'}}><button disabled={busy} style={{border:0,color:'#9d3434',fontSize:12}} onClick={e=>{
+        const el=e.currentTarget.parentElement!.previousElementSibling as HTMLElement;
+        if(!el.textContent||!confirm('이 항목의 내용만 모두 지울까요? 저장하기 전까지 취소할 수 있습니다.'))return;
+        el.replaceChildren();mark(el);el.focus();
+      }}>내용 전체 지우기</button></div>}
+    </section>)}
     <button disabled={busy} style={{color:'#C62828',marginTop:22}} onClick={()=>save(true)}>기록 전체 삭제</button>
   </div>
 }
