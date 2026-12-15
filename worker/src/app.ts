@@ -396,7 +396,7 @@ export function createApp(deps: Deps) {
 
   const canEdit=(b:NotionBlock)=>b.type!=='divider'&&Array.isArray(b[b.type]?.rich_text)&&toBody([b]).length>0;
   async function revision(page:NotionPage, blocks:NotionBlock[]) {
-    const bytes=new TextEncoder().encode(JSON.stringify([page.last_edited_time,toRecord(page,'journal',true),blocks.map(b=>[b.id,b.last_edited_time,blockText(b)])]));
+    const bytes=new TextEncoder().encode(JSON.stringify([page.last_edited_time,toRecord(page,'journal',true),blocks.map(b=>[b.id,b.last_edited_time,blockText(b),b[b.type]?.rich_text?.map((r:any)=>r.annotations)])]));
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
   }
   async function editMeeting(id:string, input:unknown, deleting:boolean){
@@ -404,7 +404,7 @@ export function createApp(deps: Deps) {
     if(!a || typeof a.version!=='string')throw new HttpError(400,'INVALID','회의록을 다시 열어 주세요.');
     const page=await pageIn(id,deps.ds.journal);
     const original=toRecord(page,'journal',true);
-    if(!isMeeting(original.title)||(deleting&&!original.title.includes('회의록')))throw new HttpError(403,'DENIED','회의록만 변경할 수 있습니다.');
+    if(!isMeeting(original.title))throw new HttpError(403,'DENIED','회의록만 변경할 수 있습니다.');
     const {blocks}=await allBlocks(page.id,2);
     if(a.version!==await revision(page,blocks))throw new HttpError(409,'CONFLICT','다른 곳에서 변경됐습니다. 입력을 복사한 뒤 취소하고 최신 내용을 확인하세요.');
     if(deleting){
@@ -415,6 +415,28 @@ export function createApp(deps: Deps) {
     }
     const rich=(content:string)=>content?[{type:'text',text:{content}}]:[];
     const invalid=()=>new HttpError(400,'INVALID','입력값과 글자 수를 확인하세요.');
+    if(typeof a.block==='string' && Array.isArray(a.runs)){
+      const b=blocks.find(x=>x.id===a.block);
+      if(a.block!==''&&(!b||!canEdit(b)||!deps.notion.editText))throw invalid();
+      const runs=[];
+      let value='';
+      for(const r of a.runs){
+        if(typeof r?.text!=='string'||typeof r.bold!=='boolean'||!['default','gray','brown','orange','yellow','green','blue','purple','pink','red'].includes(r.color))throw invalid();
+        value+=r.text;
+        for(const part of r.text.match(/[\s\S]{1,1900}/gu)??[]){
+          runs.push({type:'text',text:{content:part},annotations:{color:r.color,bold:r.bold}});
+        }
+      }
+      if(runs.length>100||value.length>50000||(!b&&!value))throw new HttpError(400,'INVALID','문단이 너무 길거나 색상 구간이 많습니다. 문단을 나누어 주세요.');
+      const after=typeof a.after==='string'?a.after:undefined;
+      if(after&&!blocks.some(x=>x.id===after))throw invalid();
+      if(b)await deps.notion.editText!(b.id,b.type,runs);
+      else await deps.notion.appendBlocks(page.id,[{object:'block',type:'paragraph',paragraph:{rich_text:runs}}],after);
+      const out=await recordDetail(id);
+      const saved=b?out.data.blocks.find(x=>x.id===b.id):out.data.blocks.find(x=>!blocks.some(old=>old.id===x.id)&&x.text===value);
+      if((saved?.text??'')!==value)throw new HttpError(502,'UPSTREAM','본문 저장 결과를 확인하지 못했습니다.');
+      return out;
+    }
     if(typeof a.block==='string'){
       const b=blocks.find(x=>x.id===a.block);
       if(!b||!canEdit(b)||typeof a.text!=='string'||!a.text.trim()||a.text.length>19000||!deps.notion.editText)throw invalid();
@@ -475,7 +497,9 @@ export function createApp(deps: Deps) {
     const parent = norm(page.parent.data_source_id!);
     const kind = RECORD_KINDS.find((k) => norm(deps.ds[k]) === parent)!;
     const { blocks, complete } = await allBlocks(page.id, 2);
-    return { data: { ...toRecord(page, kind, true), files:kind==='journal'?blocks.filter(isWord).map(b=>({id:b.id,name:b.file.name})):[], version: await revision(page,blocks), blocks: blocks.flatMap(b=>toBody([b]).map(x=>({...x,id:b.id,editable:canEdit(b)}))), bodyComplete: complete } };
+    return { data: { ...toRecord(page, kind, true), files:kind==='journal'?blocks.filter(isWord).map(b=>({id:b.id,name:b.file.name})):[], version: await revision(page,blocks), blocks: blocks.flatMap(b=>toBody([b]).map(x=>({...x,id:b.id,editable:canEdit(b),runs:b[b.type]?.rich_text?.map((r:any)=>({
+      text:r.plain_text??r.text?.content??'',color:r.annotations?.color??'default',bold:!!r.annotations?.bold
+    }))}))), bodyComplete: complete } };
   }
 
   async function calendar(url: URL, req: Request, who: Identity) {
@@ -589,7 +613,7 @@ export function createApp(deps: Deps) {
       let body: unknown;
       if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
         const raw = await req.text();
-        if (raw.length > (filePath?250_000:20_000)) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
+        if (raw.length > (filePath||req.method==="PATCH"&&url.pathname.startsWith("/api/records/")?250_000:20_000)) throw new HttpError(413, 'TOO_LARGE', '요청이 너무 큽니다.');
         try { body = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'BAD_REQUEST', 'JSON 형식이 아닙니다.'); }
       }
 
