@@ -27,9 +27,10 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
   // Open instantly from the cached list; history arrives with the detail request.
   const cached = home.data?.tasks.find((x) => x.id === id) ?? null;
   const t: Task | null = q.data ?? cached;
-  const [mode, setMode] = useState<'view' | 'edit' | 'done'>('view');
+  const [mode, setMode] = useState<'view' | 'edit'>('view');
   const { toast } = useApp();
   const [busy, setBusy] = useState(false);
+  const completion = useSave(q.data ?? null, () => setMode('view'));
   async function remove() {
     if (!t || busy || !confirm('“' + t.title + '” 업무를 삭제할까요?\nNotion 휴지통으로 이동합니다(복구 가능). 기존 캘린더 일정은 유지됩니다.')) return;
     const hash = location.hash;
@@ -45,7 +46,7 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
     } finally { setBusy(false); }
   }
   // Editing needs the exact version from the detail request (conflict detection).
-  const ready = !!q.data;
+  const ready = !!q.data && !completion.busy && !completion.conflict;
 
   return (
     <article className="panel" aria-labelledby="task-title">
@@ -70,7 +71,7 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
           {mode === 'view' && (
             <>
               <div className="actions">
-                {isOpen(t) && <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={() => setMode('done')}><IconCheck size={18} />완료 처리</button>}
+                {isOpen(t) && <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={() => completion.save({ status: 'DONE' }, '')}><IconCheck size={18} />{completion.busy ? '완료 중…' : '완료 처리'}</button>}
                 <button type="button" className="btn" disabled={busy || !ready} onClick={() => setMode('edit')}>{isOpen(t) ? '수정' : '재개 · 수정'}</button>
                 <button type="button" className="btn btn-danger" disabled={busy || !ready} onClick={remove}>{busy ? '삭제 중…' : '삭제'}</button>
               </div>
@@ -92,7 +93,8 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
               {q.data ? <History items={q.data.history} complete={q.data.historyComplete} /> : <Skeleton rows={2} />}
             </>
           )}
-          {mode === 'done' && q.data && <CompleteForm task={q.data} onDone={() => setMode('view')} onCancel={() => setMode('view')} />}
+          {mode === 'view' && completion.err && <p className="form-error" role="alert">{completion.err}</p>}
+          {completion.conflict && <ConflictBox c={completion.conflict} busy={completion.busy} onKeepLatest={completion.keepLatest} onOverwrite={() => completion.save({ status: 'DONE' }, '', completion.conflict!.latest.version)} />}
           {mode === 'edit' && q.data && <EditForm task={q.data} onDone={() => setMode('view')} onCancel={() => setMode('view')} />}
         </>
       )}
@@ -144,13 +146,13 @@ function Fact({ k, v, wide }: { k: string; v: string; wide?: boolean }) {
 
 interface Conflict { latest: Task; mine: TaskInput }
 
-function useSave(task: Task, onDone: () => void) {
+function useSave(task: Task | null, onDone: () => void) {
   const { toast } = useApp();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [conflict, setConflict] = useState<Conflict | null>(null);
-  async function save(changes: TaskInput, reason: string, version = task.version) {
-    if (busy) return;
+  async function save(changes: TaskInput, reason: string, version = task?.version) {
+    if (busy || !task || !version) return;
     setBusy(true); setErr(null);
     try {
       const r = await api<{ task: Task; changed: string[] }>(`tasks/${task.id}`, { method: 'PATCH', body: { version, reason, changes } });
@@ -195,29 +197,6 @@ function ConflictBox({ c, onKeepLatest, onOverwrite, busy }: { c: Conflict; onKe
   );
 }
 
-function CompleteForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; onCancel: () => void }) {
-  const s = useSave(task, onDone);
-  const [reason, setReason] = useState('');
-  const dirty = !!reason;
-  useUnsaved(dirty);
-  const submit = (e: FormEvent) => { e.preventDefault(); if (reason.trim()) s.save({ status: 'DONE' }, reason.trim()); };
-  return (
-    <form className="stack" onSubmit={submit}>
-      {task.doneCriteria && <p className="callout"><span>완료 기준</span>{task.doneCriteria}</p>}
-      <label className="field"><span>완료 근거 <em>필수</em></span>
-        <textarea required maxLength={500} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 분석 문서를 팀 채널에 공유함" autoFocus />
-      </label>
-      <p className="hint">완료일은 오늘(한국 시간)로 기록되고, 근거는 Notion 변경 이력에 남습니다.</p>
-      {s.err && <p className="form-error" role="alert">{s.err}</p>}
-      {s.conflict && <ConflictBox c={s.conflict} busy={s.busy} onKeepLatest={s.keepLatest} onOverwrite={() => s.save({ status: 'DONE' }, reason, s.conflict!.latest.version)} />}
-      <div className="panel-foot">
-        <button type="button" className="btn" onClick={() => { if (!dirty || confirmLeave()) onCancel(); }}>취소</button>
-        <button type="submit" className="btn btn-primary" disabled={s.busy || !reason.trim()}>{s.busy ? '저장 중…' : '완료로 저장'}</button>
-      </div>
-    </form>
-  );
-}
-
 const TEXTS: Field[] = ['nextAction', 'doneCriteria', 'requester', 'assignee', 'waitReason'];
 const DATES: Field[] = ['due', 'followUp', 'requestedOn'];
 
@@ -238,9 +217,7 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
   const reopening = !isOpen(task) && v.status !== task.status;
   const completing = v.status === 'DONE' && task.status !== 'DONE';
   const reasonLabel = completing ? '완료 근거' : reopening ? '재개 사유' : '변경 사유';
-  // 완료 근거만 필수. 나머지 사유는 선택이며, 비우면 이력에 사유를 남기지 않는다(‘사유 미입력’ 반복 표시 없음).
-  const reasonRequired = completing;
-  const submit = (e: FormEvent) => { e.preventDefault(); const c = changes(); if (Object.keys(c).length && (!reasonRequired || reason.trim())) s.save(c, reason.trim()); };
+  const submit = (e: FormEvent) => { e.preventDefault(); const c = changes(); if (Object.keys(c).length) s.save(c, reason.trim()); };
   const dirty = Object.keys(changes()).length > 0;
   useUnsaved(dirty || !!reason);
 
@@ -258,14 +235,14 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
       {TEXTS.map((k) => <label key={k} className="field">{LABEL[k]}<input value={v[k]} onChange={set(k)} maxLength={500} /></label>)}
       <label className="field check"><input type="checkbox" checked={!!v.important} onChange={set('important')} />중요 표시</label>
       {v.due !== (task.due ?? '') && <p className="hint">마감일이 바뀌면 ‘캘린더 반영 대기’가 됩니다. 기존 일정은 자동으로 지우지 않습니다.</p>}
-      <label className="field"><span>{reasonLabel} {reasonRequired ? <em>필수</em> : <span className="opt">(선택)</span>}</span>
-        <textarea required={reasonRequired} maxLength={500} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <label className="field"><span>{reasonLabel} <span className="opt">(선택)</span></span>
+        <textarea maxLength={500} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       {s.err && <p className="form-error" role="alert">{s.err}</p>}
       {s.conflict && <ConflictBox c={s.conflict} busy={s.busy} onKeepLatest={s.keepLatest} onOverwrite={() => s.save(s.conflict!.mine, reason.trim(), s.conflict!.latest.version)} />}
       <div className="panel-foot">
         <button type="button" className="btn" onClick={() => { if (!(dirty || reason) || confirmLeave()) onCancel(); }}>취소</button>
-        <button type="submit" className="btn btn-primary" disabled={s.busy || !dirty || (reasonRequired && !reason.trim())}>{s.busy ? '저장 중…' : '저장'}</button>
+        <button type="submit" className="btn btn-primary" disabled={s.busy || !dirty}>{s.busy ? '저장 중…' : '저장'}</button>
       </div>
     </form>
   );
