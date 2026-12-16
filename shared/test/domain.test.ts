@@ -96,8 +96,9 @@ describe('validation', () => {
     expect(parseCreate({ key: 'abcdefgh-1', title: 'x', area: '회사', status: 'INBOX', priority: 'P0' })).toMatchObject({ status: 'TODO', priority: 'HIGH' });
     expect(parsePatch({ version: 'v', reason: '', changes: { status: 'HOLD' } }).changes.status).toBe('WAITING');
   });
-  it('makes the reason optional except for completion; requires expected version', () => {
-    expect(() => parsePatch({ version: 'v', reason: '', changes: { status: 'DONE' } })).toThrow();
+  it('makes the reason optional including completion; requires expected version', () => {
+    expect(parsePatch({ version: 'v', reason: '', changes: { status: 'DONE' } }).changes.status).toBe('DONE');
+    expect(parsePatch({ version: 'v', changes: { status: 'DONE' } }).reason).toBe('');
     expect(() => parsePatch({ reason: 'r', changes: { status: 'DONE' } })).toThrow();
     expect(() => parsePatch({ version: 'v', reason: 'r', changes: {} })).toThrow();
     expect(parsePatch({ version: 'v', changes: { due: '2026-12-20' } }).reason).toBe('');
