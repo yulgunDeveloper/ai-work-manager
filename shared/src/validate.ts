@@ -61,7 +61,7 @@ export function parseCreate(raw: unknown): CreateTaskBody {
   return { status: 'TODO', priority: 'NORMAL', important: false, ...input, key };
 }
 
-/** 변경 사유는 선택. 완료 처리할 때만 근거가 필수다. */
+/** 완료 근거와 변경 사유는 선택 사항이다. */
 export function parsePatch(raw: unknown): PatchTaskBody {
   const r = (raw ?? {}) as Record<string, unknown>;
   if (typeof r.version !== 'string' || !r.version) fail('기대 버전이 없습니다.');
@@ -71,6 +71,5 @@ export function parsePatch(raw: unknown): PatchTaskBody {
   const reason = reasonRaw.trim() === '사유 미입력' ? '' : reasonRaw.trim();
   const changes = parseTaskInput(r.changes, true);
   if (!Object.keys(changes).length) fail('변경된 항목이 없습니다.');
-  if (changes.status === 'DONE' && !reason) fail('완료 근거를 입력하세요.');
   return { version: r.version, reason, changes };
 }
