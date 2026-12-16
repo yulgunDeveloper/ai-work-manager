@@ -189,7 +189,7 @@ test('TC-06 DEV-06 확인 필요 counts a follow-up due today, tile = list, KST 
   await expect(page.locator('.list-pane .task-card', { hasText: title })).toBeVisible();
 });
 
-test('TC-19 complete with evidence → Notion DONE, completion date, history; home count updates', async ({ page, request }) => {
+test('TC-19 complete in one click → Notion DONE, completion date, history; home count updates', async ({ page, request }) => {
   const title = `오늘 마감 ${uniq()}`;
   await login(page);
   const today = await kstToday(page);
@@ -202,9 +202,8 @@ test('TC-19 complete with evidence → Notion DONE, completion date, history; ho
 
   await page.locator('.task-card', { hasText: title }).first().click();
   await page.getByRole('button', { name: '완료 처리' }).click();
-  await page.getByLabel(/완료 근거/).fill('모임 장소 예약 확인 메일 수신');
-  await page.getByRole('button', { name: '완료로 저장' }).click();
-  await expect(page.locator('.timeline')).toContainText('모임 장소 예약 확인 메일 수신');
+  await expect(page.locator('.detail-title .pill')).toHaveText('완료');
+  await expect(page.getByLabel(/완료 근거/)).toHaveCount(0);
   await page.getByRole('button', { name: '새로고침' }).click();
   await expect(page.locator('.detail-title .pill')).toHaveText('완료');
 
