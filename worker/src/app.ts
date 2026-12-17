@@ -1,7 +1,7 @@
 import { openWord } from './word.ts';
 import {
-  AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, kstDate, kstRange,
-  normalizeStatus, parseCreate, parsePatch,
+  AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, isMonth, kstDate, kstRange,
+  normalizeStatus, parseCreate, parsePatch, timelineRows,
   type ApiErr, type Area, type HistoryEntry, type RecordKind, type Status, type Task, type TaskInput, type TaskView,
 } from '@awm/shared';
 import { AuthError, type Identity, type Verifier } from './auth.ts';
@@ -204,6 +204,18 @@ export function createApp(deps: Deps) {
       (byArea[a] ??= { DONE: 0, CANCELLED: 0 })[t.status] = (byArea[a][t.status] ?? 0) + 1;
     }
     return { data: { counts, byArea }, partial: !r.complete };
+  }
+
+  /** 월간 타임라인용 완료 업무: 그 달 1일 이후에 끝난 것(완료일이 비어 있으면 함께). 미완료 업무는 브라우저의 home 데이터를 쓴다. */
+  async function timelineDone(url: URL) {
+    const month = url.searchParams.get('month');
+    if (!isMonth(month)) throw new HttpError(400, 'BAD_REQUEST', '월 값이 올바르지 않습니다.');
+    const r = await queryAll(deps.ds.tasks, { filter: and([
+      { property: TASK.status, status: { equals: 'DONE' } },
+      { or: [{ property: TASK.doneOn, date: { on_or_after: `${month}-01` } }, { property: TASK.doneOn, date: { is_empty: true } }] },
+    ]) });
+    const today = kstDate(now());
+    return { data: timelineRows(r.pages.map((p) => toTask(p, today)), month, today).map((x) => x.task), partial: !r.complete };
   }
 
   async function taskDetail(id: string) {
@@ -626,7 +638,8 @@ export function createApp(deps: Deps) {
         case 'GET me': out = { data: { allowed: true, name: who.name, areas: AREAS, calendarIds: deps.calendars.length, session: ident.viaCookie } }; break;
         case 'GET home': { const r = await home(url); out = ident.viaCookie ? r : { ...r, data: legacyHome(r.data) }; break; }
         case 'GET tasks': out = await listTasks(url); break;
-        case 'GET tasks/:id': out = path[1] === 'counts' && path.length === 2 ? await closedCounts(url) : await taskDetail(path[1]); break;
+        case 'GET tasks/:id': out = path[1] === 'counts' && path.length === 2 ? await closedCounts(url)
+          : path[1] === 'timeline' && path.length === 2 ? await timelineDone(url) : await taskDetail(path[1]); break;
         case 'POST tasks': out = await createTask(body); break;
         case 'DELETE tasks/:id': {
           if (path.length !== 2 || !body || typeof body !== 'object' || !('version' in body) || typeof body.version !== 'string')

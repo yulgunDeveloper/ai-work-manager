@@ -140,6 +140,10 @@ export function taskSaved(task: Task) {
     return { ...h, tasks, counts: countToday(tasks, h.today) };
   });
   forEachQuery<Task[]>((k) => k.startsWith('tasks?'), (list) => (Array.isArray(list) ? list.map((t) => (t.id === task.id ? task : t)) : list));
+  forEachQuery<Task[]>((k) => k.startsWith('tasks/timeline'), (list) => {
+    const others = list.filter((t) => t.id !== task.id);
+    return task.status === 'DONE' ? [...others, task] : others;
+  });
   // Detail keeps its history until the background refresh brings the new entries.
   forEachQuery<Task>((k) => k === `tasks/${task.id}`, (old) => ({ ...old, ...task }));
   invalidatePrefix(HOME_KEY, 'tasks', 'projects/');
@@ -151,7 +155,8 @@ export function taskDeleted(id: string) {
     return { ...h, tasks, counts: countToday(tasks, h.today) };
   });
   forEachQuery<Task[]>((k) => k.startsWith('tasks?'), (list) => (Array.isArray(list) ? list.filter((t) => t.id !== id) : list));
-  invalidatePrefix(HOME_KEY, 'tasks?', 'tasks/counts', 'projects/');
+  forEachQuery<Task[]>((k) => k.startsWith('tasks/timeline'), (list) => list.filter((t) => t.id !== id));
+  invalidatePrefix(HOME_KEY, 'tasks?', 'tasks/counts', 'tasks/timeline', 'projects/');
 }
 
 export function newKey() { return crypto.randomUUID(); }

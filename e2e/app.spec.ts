@@ -346,3 +346,28 @@ test('TC-25 records search keeps to the selected area', async ({ page }) => {
   await expect(page.locator('.list-pane .row')).toContainText('입대의');
   expect(page.url()).not.toContain(encodeURIComponent('업무일지'));
 });
+
+test('월간 타임라인: bars span start to end, month moves, detail opens, no page overflow', async ({ page }) => {
+  await login(page, '#/tasks');
+  await page.getByRole('button', { name: '월간', exact: true }).click();
+  const today = await kstToday(page);
+  await expect(page.locator('.tl-nav h2')).toHaveText(`${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`);
+  const row = page.locator('.tl-row', { hasText: '서버 장애 원인 보고' });
+  await expect(row).toContainText('7일째');
+  await expect(page.locator('.tl-day.today b')).toHaveText(String(Number(today.slice(8))));
+  await expect(page.locator('.tl-day.today')).toBeInViewport();
+  // The bar ends exactly at today's column (due today).
+  const right = (l: ReturnType<Page['locator']>) => l.evaluate((e) => e.getBoundingClientRect().right);
+  expect(Math.abs((await right(row.locator('.tl-bar'))) - (await right(page.locator('.tl-day.today'))))).toBeLessThan(4);
+  await noHorizontalOverflow(page);
+
+  await page.getByRole('button', { name: '이전 달' }).click();
+  await expect(page).toHaveURL(/month=\d{4}-\d{2}/);
+  await page.reload();
+  await expect(page.getByRole('button', { name: '이번 달' })).toBeVisible();
+  await page.getByRole('button', { name: '이번 달' }).click();
+  await row.click();
+  await expect(page.getByRole('heading', { name: '서버 장애 원인 보고' })).toBeVisible();
+  await expect(page).toHaveURL(/layout=month/);
+  await noHorizontalOverflow(page);
+});

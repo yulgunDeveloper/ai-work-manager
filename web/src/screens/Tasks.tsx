@@ -10,6 +10,7 @@ import { Empty, ErrorNote, PartialNote, Skeleton, TaskCard } from '../ui.tsx';
 import { IconClose, IconPlus } from '../icons.tsx';
 import { TaskDetail } from './TaskDetail.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
+import { Timeline } from './Timeline.tsx';
 
 /** 상태 필터 (DEV-03): 미완료 · 전체 · 5개 상태. Wraps onto new lines instead of scrolling sideways. */
 type Filter = 'open' | 'all' | Status;
@@ -30,12 +31,13 @@ function parseFilter(q: URLSearchParams): { filter: Filter; view: TaskView | nul
 export function Tasks({ route }: { route: Route }) {
   const { area } = useApp();
   const { filter, view } = parseFilter(route.query);
+  const monthly = route.query.get('layout') === 'month';
   const today = kstDate();
   const home = useHome();
   const open = home.data ? home.data.tasks.filter((t) => isOpen(t) && (!area || t.area === area)) : null;
   const areaQs = area ? `&area=${encodeURIComponent(area)}` : '';
   const closedStatus = filter === 'DONE' || filter === 'CANCELLED' ? filter : filter === 'all' ? 'closed' : null;
-  const closed = useApi<Task[]>(closedStatus ? `tasks?status=${closedStatus}${areaQs}` : null);
+  const closed = useApi<Task[]>(closedStatus && !monthly ? `tasks?status=${closedStatus}${areaQs}` : null);
   const counts = useApi<{ counts: Record<string, number>; byArea: Record<string, Record<string, number>> }>('tasks/counts', { staleMs: 5 * 60_000 });
   const [more, setMore] = useState<{ key: string; items: Task[]; cursor: string | null; error: ApiError | null; loading: boolean }>({ key: '', items: [], cursor: null, error: null, loading: false });
   const listKey = `${closedStatus}|${area}|${closed.fetchedAt}`;
@@ -74,12 +76,17 @@ export function Tasks({ route }: { route: Route }) {
   const id = route.id;
 
   return (
-    <div className={`split${id ? ' has-detail' : ''}`}>
+    <div className={`split${monthly ? ' split-wide' : ''}${id ? ' has-detail' : ''}`}>
       <div className="list-pane page">
         <header className="page-head">
           <h1>업무</h1>
           <button type="button" className="btn" onClick={() => go(`tasks/new${keep()}`)}><IconPlus size={18} />상세 등록</button>
         </header>
+        <div className="seg" role="group" aria-label="보기 방식">
+          <button type="button" aria-pressed={!monthly} onClick={() => go('tasks')}>목록</button>
+          <button type="button" aria-pressed={monthly} onClick={() => go('tasks?layout=month')}>월간</button>
+        </div>
+        {monthly ? <Timeline route={route} activeId={id} /> : <>
         {view ? (
           <div className="chips"><span className="chip chip-on">{TASK_VIEWS[view]} {items ? items.length : ''}건
             <button type="button" aria-label="보기 해제" onClick={() => go('tasks')}><IconClose size={14} /></button></span></div>
@@ -109,6 +116,7 @@ export function Tasks({ route }: { route: Route }) {
         )}
         {extra.error && <ErrorNote error={extra.error} onRetry={loadMore} compact />}
         {closedStatus && cursor && <button type="button" className="btn btn-block" onClick={loadMore} disabled={extra.loading}>{extra.loading ? '불러오는 중…' : '더 보기'}</button>}
+        </>}
       </div>
       {id && (
         <div className="detail-pane">

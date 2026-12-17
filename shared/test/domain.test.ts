@@ -7,7 +7,7 @@ import {
 const task = (o: Partial<Task>): Task => ({
   id: Math.random().toString(36), ref: null, title: 't', area: '회사', status: 'TODO', priority: 'NORMAL', important: false,
   requester: '', assignee: '', doneCriteria: '', nextAction: '', waitReason: '', calendarId: '', calSync: null,
-  requestedOn: null, due: null, followUp: null, doneOn: null, projectIds: [], overdue: false, rawStatus: 'TODO', rawPriority: 'P2',
+  requestedOn: null, due: null, followUp: null, doneOn: null, createdOn: null, projectIds: [], overdue: false, rawStatus: 'TODO', rawPriority: 'P2',
   version: 'v', url: '', ...o,
 });
 

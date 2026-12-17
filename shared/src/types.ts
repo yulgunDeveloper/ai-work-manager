@@ -67,6 +67,8 @@ export interface Task {
   due: string | null;
   followUp: string | null;
   doneOn: string | null;
+  /** Notion 페이지 등록일(KST). 요청일이 없는 업무의 시작일로 쓴다. */
+  createdOn: string | null;
   projectIds: string[];
   overdue: boolean;
   /** Notion에 저장된 원본 상태·우선순위(이전 체계 값 복구·표시용). */

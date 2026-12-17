@@ -2,6 +2,7 @@ export interface NotionPage {
   object: 'page';
   id: string;
   url: string;
+  created_time?: string;
   last_edited_time: string;
   in_trash?: boolean;
   archived?: boolean;

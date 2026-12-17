@@ -92,7 +92,7 @@ export class FakeNotion implements NotionClient {
     const id = this.newId();
     const edited = this.stamp();
     const page: NotionPage = {
-      object: 'page', id, url: `https://www.notion.so/${id.replace(/-/g, '')}`, last_edited_time: edited,
+      object: 'page', id, url: `https://www.notion.so/${id.replace(/-/g, '')}`, created_time: edited, last_edited_time: edited,
       parent: { type: 'data_source_id', data_source_id: dsId },
       properties: this.fill(dsId, this.materialize(dsId, properties), ++d.seq, edited),
     };
@@ -216,6 +216,7 @@ export class FakeNotion implements NotionClient {
       }
       case 'date': {
         const d = v.slice(0, 10);
+        if ('is_empty' in cond) return !d;
         if (!d) return false;
         if ('on_or_after' in cond) return d >= cond.on_or_after;
         if ('on_or_before' in cond) return d <= cond.on_or_before;

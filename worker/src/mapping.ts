@@ -65,6 +65,7 @@ export function toTask(page: NotionPage, today = kstDate()): Task {
     due: date(p[TASK.due]),
     followUp: date(p[TASK.followUp]),
     doneOn: date(p[TASK.doneOn]),
+    createdOn: page.created_time ? kstDate(Date.parse(page.created_time)) : null,
     projectIds: rel(p[TASK.project]),
     overdue: false,
     rawStatus,

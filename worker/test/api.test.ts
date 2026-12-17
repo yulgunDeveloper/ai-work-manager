@@ -350,3 +350,27 @@ describe('DEV-08 history', () => {
     expect(blocks.some((b: string) => b.includes('사유 미입력'))).toBe(false);
   });
 });
+
+describe('월간 타임라인', () => {
+  const add = (n: ReturnType<typeof setup>['notion'], title: string, status: string, from?: string, done?: string) =>
+    n.createPage(DS.tasks, { [TASK.title]: t(title), [TASK.area]: sel('회사'), [TASK.status]: st(status),
+      ...(from ? { [TASK.requestedOn]: d(from) } : {}), ...(done ? { [TASK.doneOn]: d(done) } : {}) });
+  it('returns finished tasks that touch the month, and only those', async () => {
+    const { call, notion } = setup();
+    await add(notion, '지난달 안에 끝남', 'DONE', '2026-11-02', '2026-11-20');
+    await add(notion, '달을 걸침', 'DONE', '2026-11-28', '2026-12-03');
+    await add(notion, '이번 달', 'DONE', '2026-12-10', '2026-12-12');
+    await add(notion, '완료일 없음', 'DONE', '2026-12-05');
+    await add(notion, '취소', 'CANCELLED', '2026-12-01');
+    await add(notion, '진행 중', 'IN_PROGRESS', '2026-12-01');
+    const titles = async (m: string) => (await call('GET', `/api/tasks/timeline?month=${m}`)).json.data.map((x: any) => x.title);
+    expect(await titles('2026-12')).toEqual(['달을 걸침', '완료일 없음', '이번 달']);
+    expect(await titles('2026-11')).toEqual(['지난달 안에 끝남', '달을 걸침']);
+  });
+  it('refuses a bad month and needs login', async () => {
+    const { call } = setup();
+    expect((await call('GET', '/api/tasks/timeline?month=2026-13')).status).toBe(400);
+    expect((await call('GET', '/api/tasks/timeline')).status).toBe(400);
+    expect((await call('GET', '/api/tasks/timeline?month=2026-12', undefined, {}, null)).status).toBe(401);
+  });
+});

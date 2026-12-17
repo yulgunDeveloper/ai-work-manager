@@ -80,12 +80,12 @@ export async function seedDemo(n: FakeNotion, today = kstDate()) {
     { type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: '변경 이력' } }] } },
   ]);
   await task('서버 장애 원인 보고', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P0'), [TASK.status]: st('IN_PROGRESS'), [TASK.important]: { checkbox: true },
-    [TASK.nextAction]: r('로그 수집 후 원인 정리'), [TASK.due]: d(today), [TASK.requester]: r('팀장'), [TASK.assignee]: r('본인'), [TASK.project]: rel(p1.id) });
+    [TASK.requestedOn]: d(addDays(today, -6)), [TASK.nextAction]: r('로그 수집 후 원인 정리'), [TASK.due]: d(today), [TASK.requester]: r('팀장'), [TASK.assignee]: r('본인'), [TASK.project]: rel(p1.id) });
   await task('API 구조 분석 결과 공유', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P1'), [TASK.status]: st('TODO'),
-    [TASK.nextAction]: r('엔드포인트 목록 정리'), [TASK.doneCriteria]: r('분석 결과 공유'), [TASK.requester]: r('팀장'), [TASK.assignee]: r('본인'),
+    [TASK.requestedOn]: d(addDays(today, -3)), [TASK.nextAction]: r('엔드포인트 목록 정리'), [TASK.doneCriteria]: r('분석 결과 공유'), [TASK.requester]: r('팀장'), [TASK.assignee]: r('본인'),
     [TASK.due]: d(addDays(today, 3)), [TASK.calSync]: sel('확인됨'), [TASK.calendarId]: r('evt_demo_1'), [TASK.project]: rel(p1.id) });
   await task('보안 점검표 제출', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P2'), [TASK.status]: st('TODO'), [TASK.due]: d(addDays(today, -2)),
-    [TASK.nextAction]: r('체크리스트 마지막 항목 확인') });
+    [TASK.requestedOn]: d(addDays(today, -9)), [TASK.nextAction]: r('체크리스트 마지막 항목 확인') });
   await task('배포 스크립트 검토 회신', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P2'), [TASK.status]: st('WAITING'), [TASK.assignee]: r('인프라팀'),
     [TASK.waitReason]: r('검토 의견 회신 대기'), [TASK.followUp]: d(addDays(today, 1)), [TASK.requestedOn]: d(addDays(today, -4)) });
   await task('회의록 템플릿 정리', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P3'), [TASK.status]: st('TODO') });
@@ -94,7 +94,7 @@ export async function seedDemo(n: FakeNotion, today = kstDate()) {
     [TASK.due]: d(today), [TASK.nextAction]: r('업체 3곳 견적 수령'), [TASK.project]: rel(p2.id) });
   await task('수광선 정기 모임 장소 예약', { [TASK.area]: sel('수광선'), [TASK.priority]: sel('P2'), [TASK.status]: st('TODO'), [TASK.due]: d(addDays(today, 6)) });
   await task('건강검진 예약', { [TASK.area]: sel('개인'), [TASK.priority]: sel('P2'), [TASK.status]: st('HOLD') });
-  await task('주간 보고 작성', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P2'), [TASK.status]: st('DONE'), [TASK.doneOn]: d(addDays(today, -1)) });
+  await task('주간 보고 작성', { [TASK.area]: sel('회사'), [TASK.priority]: sel('P2'), [TASK.status]: st('DONE'), [TASK.requestedOn]: d(addDays(today, -5)), [TASK.doneOn]: d(addDays(today, -1)) });
 
   for (let i = 0; i < 6; i++) {
     const day = addDays(today, -i);
