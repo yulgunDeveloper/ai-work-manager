@@ -311,3 +311,21 @@ form.panel { display: flex; flex-direction: column; gap: 14px; }
   .page-head h1 { font-size: 22px; }
   .field-row > .field { min-width: 100%; }
 }
+
+/* Document policy v2 (app navigation/chips remain unchanged). */
+.documentView { background: #fff; color: #1F2937; color-scheme: light; padding: 12px; border-radius: 10px; overflow-wrap: anywhere; }
+.documentView .facts { border-color: #e5e7eb; }
+.documentView .facts > div { border-color: #e5e7eb; }
+.documentView .facts dt, .documentView .hint { color: #6B7280; }
+.documentView .doc { border-color:#e5e7eb; line-height:1.8; }
+.documentView .doc h3 { font-size:18px; margin:24px 0 9px; }
+.documentView .doc h4 { font-size:16px; margin:18px 0 8px; }
+.documentView .doc h3 span, .documentView .doc h4 span { font-weight:700!important; }
+.documentView .doc p { margin:8px 0; }
+.documentView .doc .docSummary { background:#FCEEF3; border-radius:6px; padding:10px 12px; }
+.documentView .doc blockquote { color: #6B7280; border-color:#d1d5db; }
+.documentView .doc pre { background:transparent; border:1px solid #e5e7eb; color:#1F2937; }
+.documentView .doc .checklist { padding-left:16px; text-indent:-16px; }
+.paperEditor section:has(> .section-number) { display:flex; align-items:baseline; gap:5px; }
+.paperEditor section[hidden] { display:none!important; }
+.paperEditor section:has(> .section-number) > [data-block] { flex:1; min-width:0; }
