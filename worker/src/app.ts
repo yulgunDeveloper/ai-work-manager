@@ -42,6 +42,8 @@ const ID_RE = /^[0-9a-f]{32}$|^[0-9a-f-]{36}$/i;
 export function createApp(deps: Deps) {
   const now = () => deps.now?.() ?? Date.now();
   const maxPages = deps.maxPages ?? 10;
+  // Read long meeting/transcript records consistently across preview, download and edit.
+  const recordBlockPages = 10;
   type Out = { data: unknown; partial?: boolean; nextCursor?: string | null; warning?: string };
   const inflight = new Map<string, Promise<Out>>();
 
@@ -355,7 +357,7 @@ export function createApp(deps: Deps) {
     const n=deps.notion;
     const page=await pageIn(pageId,deps.ds.journal);
     if(!isMeeting(toRecord(page,'journal',true).title))throw new HttpError(403,'DENIED','회의 기록을 확인하세요.');
-    const {blocks}=await allBlocks(page.id,2);
+    const {blocks}=await allBlocks(page.id,recordBlockPages);
     const file=blocks.find(b=>b.id===id&&isWord(b));
     if(!file||!n.readWord)throw new HttpError(404,'NOT_FOUND','첨부된 Word 파일을 찾지 못했습니다.');
     let bytes=await n.readWord(file);
@@ -405,7 +407,7 @@ export function createApp(deps: Deps) {
     const page=await pageIn(id,deps.ds.journal);
     const original=toRecord(page,'journal',true);
     if(!isMeeting(original.title))throw new HttpError(403,'DENIED','회의록만 변경할 수 있습니다.');
-    const {blocks}=await allBlocks(page.id,2);
+    const {blocks}=await allBlocks(page.id,recordBlockPages);
     if(a.version!==await revision(page,blocks))throw new HttpError(409,'CONFLICT','다른 곳에서 변경됐습니다. 입력을 복사한 뒤 취소하고 최신 내용을 확인하세요.');
     if(deleting){
       if(a.confirm!==true)throw new HttpError(400,'INVALID','삭제 확인이 필요합니다.');
@@ -496,7 +498,7 @@ export function createApp(deps: Deps) {
     const page = await pageIn(id, deps.ds.journal, deps.ds.knowledge, deps.ds.decision);
     const parent = norm(page.parent.data_source_id!);
     const kind = RECORD_KINDS.find((k) => norm(deps.ds[k]) === parent)!;
-    const { blocks, complete } = await allBlocks(page.id, 2);
+    const { blocks, complete } = await allBlocks(page.id, recordBlockPages);
     return { data: { ...toRecord(page, kind, true), files:kind==='journal'?blocks.filter(isWord).map(b=>({id:b.id,name:b.file.name})):[], version: await revision(page,blocks), blocks: blocks.flatMap(b=>toBody([b]).map(x=>({...x,id:b.id,editable:canEdit(b),runs:b[b.type]?.rich_text?.map((r:any)=>({
       text:r.plain_text??r.text?.content??'',color:r.annotations?.color??'default',bold:!!r.annotations?.bold
     }))}))), bodyComplete: complete } };
