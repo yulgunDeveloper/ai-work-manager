@@ -37,7 +37,7 @@ export function Projects({ route }: { route: Route }) {
   );
 }
 
-type PD = Project & { tasks: Task[]; journals: RecordItem[]; knowledge: RecordItem[]; decisions: RecordItem[]; failed: string[] };
+type PD = Project & { tasks: Task[]; journals: RecordItem[]; decisions: RecordItem[]; failed: string[] };
 
 function ProjectDetail({ id }: { id: string }) {
   const q = useApi<PD>(`projects/${id}`);
@@ -70,7 +70,6 @@ function ProjectDetail({ id }: { id: string }) {
             {failed('tasks') ? <Empty>업무를 불러오지 못했습니다.</Empty> : open.length ? <div className="list">{open.map((t) => <TaskCard key={t.id} t={t} onOpen={() => go(`tasks/${t.id}`)} />)}</div> : <Empty>진행 중인 업무가 없습니다.</Empty>}
           </Section>
           <RelList title="결정" items={p.decisions} kind="decision" failed={failed('decisions')} />
-          <RelList title="지식" items={p.knowledge} kind="knowledge" failed={failed('knowledge')} />
           <RelList title="일지" items={p.journals.slice(0, 10)} kind="journal" failed={failed('journals')} />
         </>
       )}

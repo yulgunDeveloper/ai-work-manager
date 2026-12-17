@@ -20,14 +20,13 @@ function highlight(value:string,enabled=true) {
 interface Filters { q: string; from: string; to: string }
 
 /**
- * 기록 탭 (DEV-02): 회의록 · 녹취록 · 업무일지 · 지식 · 결정.
+ * 기록 탭 (DEV-02): 회의록 · 녹취록 · 업무일지 · 결정.
  * 회의록·녹취록은 업무일지 DB에서 제목에 ‘회의록’·‘녹취’가 들어간 항목이다(기존 회의록 탭 통합, 데이터 이동 없음).
  */
 const SUBS: { sub: RecordSub; label: string; kind: RecordKind; titleWord?: string }[] = [
   { sub: 'meetings', label: '회의록', kind: 'journal', titleWord: '회의록' },
   { sub: 'transcripts', label: '녹취록', kind: 'journal', titleWord: '녹취' },
   { sub: 'journal', label: RECORD_LABEL.journal, kind: 'journal' },
-  { sub: 'knowledge', label: RECORD_LABEL.knowledge, kind: 'knowledge' },
   { sub: 'decision', label: RECORD_LABEL.decision, kind: 'decision' },
 ];
 
@@ -83,7 +82,7 @@ export function Records({ route }: { route: Route }) {
             <label className="field">종료<input type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} /></label>
             <button type="submit" className="btn">검색</button>
           </div>
-          <p className="hint">{titleWord ? `업무일지 중 제목에 ‘${titleWord}’이(가) 들어간 항목을 최신순으로 표시합니다.` : <>검색 범위: {RECORD_LABEL[kind]}의 제목과 {kind === 'journal' ? '핵심 요약' : kind === 'knowledge' ? '핵심 설명' : '결정 내용'}</>}{area ? ` · ${area} 영역만` : ''}</p>
+          <p className="hint">{titleWord ? `업무일지 중 제목에 ‘${titleWord}’이(가) 들어간 항목을 최신순으로 표시합니다.` : <>검색 범위: {RECORD_LABEL[kind]}의 제목과 {kind === 'journal' ? '핵심 요약' : '결정 내용'}</>}{area ? ` · ${area} 영역만` : ''}</p>
         </form>
         {error && <ErrorNote error={error} onRetry={() => (extra.error ? loadMore() : first.reload())} />}
         {items.length ? (

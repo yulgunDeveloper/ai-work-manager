@@ -13,7 +13,7 @@ import {
 import { UpstreamError, type NotionBlock, type NotionClient, type NotionPage, type QueryBody } from './notion.ts';
 import { HISTORY_HEADING, PROJECT, RECORDS, TASK } from './schema.ts';
 
-export interface DataSources { tasks: string; projects: string; journal: string; knowledge: string; decision: string }
+export interface DataSources { tasks: string; projects: string; journal: string; decision: string }
 export interface Deps {
   notion: NotionClient;
   verify: Verifier;
@@ -305,10 +305,9 @@ export function createApp(deps: Deps) {
     const page = await pageIn(id, deps.ds.projects);
     const today = kstDate(now());
     const rel = (prop: string) => ({ filter: { property: prop, relation: { contains: page.id } } });
-    const [tasks, journals, knowledge, decisions] = await Promise.allSettled([
+    const [tasks, journals, decisions] = await Promise.allSettled([
       queryAll(deps.ds.tasks, rel(TASK.project)),
       queryAll(deps.ds.journal, rel(RECORDS.journal.project)),
-      queryAll(deps.ds.knowledge, rel(RECORDS.knowledge.project)),
       queryAll(deps.ds.decision, rel(RECORDS.decision.project)),
     ]);
     const failed: string[] = [];
@@ -322,7 +321,6 @@ export function createApp(deps: Deps) {
         ...toProject(page),
         tasks: pick(tasks, 'tasks', (p) => toTask(p, today)),
         journals: pick(journals, 'journals', (p) => toRecord(p, 'journal')),
-        knowledge: pick(knowledge, 'knowledge', (p) => toRecord(p, 'knowledge')),
         decisions: pick(decisions, 'decisions', (p) => toRecord(p, 'decision')),
         failed,
       },
@@ -495,7 +493,7 @@ export function createApp(deps: Deps) {
     return out;
   }
   async function recordDetail(id: string) {
-    const page = await pageIn(id, deps.ds.journal, deps.ds.knowledge, deps.ds.decision);
+    const page = await pageIn(id, deps.ds.journal, deps.ds.decision);
     const parent = norm(page.parent.data_source_id!);
     const kind = RECORD_KINDS.find((k) => norm(deps.ds[k]) === parent)!;
     const { blocks, complete } = await allBlocks(page.id, recordBlockPages);

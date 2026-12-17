@@ -15,7 +15,6 @@ export const DS: DataSources = {
   tasks: '00000000-0000-4000-9000-000000000001',
   projects: '00000000-0000-4000-9000-000000000002',
   journal: '00000000-0000-4000-9000-000000000003',
-  knowledge: '00000000-0000-4000-9000-000000000004',
   decision: '00000000-0000-4000-9000-000000000005',
 };
 
@@ -36,19 +35,13 @@ export function makeFake(): FakeNotion {
     [PROJECT.title]: { type: 'title' }, '프로젝트 ID': { type: 'unique_id' }, [PROJECT.area]: { type: 'select', options: areas },
     [PROJECT.status]: { type: 'status', options: ['예정', '진행', '보류', '종료'] }, [PROJECT.purpose]: { type: 'rich_text' },
     [PROJECT.risk]: { type: 'rich_text' }, [PROJECT.nextGoal]: { type: 'rich_text' }, [PROJECT.start]: { type: 'date' }, [PROJECT.end]: { type: 'date' },
-    [PROJECT.tasks]: { type: 'relation' }, [PROJECT.journals]: { type: 'relation' }, [PROJECT.knowledge]: { type: 'relation' },
+    [PROJECT.tasks]: { type: 'relation' }, [PROJECT.journals]: { type: 'relation' },
     [PROJECT.decisions]: { type: 'relation' }, [PROJECT.completion]: { type: 'formula' },
   });
   n.addDataSource(DS.journal, {
     [RECORDS.journal.title]: { type: 'title' }, [RECORDS.journal.area]: { type: 'select', options: areas }, [RECORDS.journal.date]: { type: 'date' },
     '핵심 요약': { type: 'rich_text' }, '중요사항': { type: 'rich_text' }, '일정 연결': { type: 'rich_text' }, '관련 프로젝트': { type: 'relation' },
     '관련 업무': { type: 'relation' }, '검토 필요': { type: 'checkbox' },
-  });
-  n.addDataSource(DS.knowledge, {
-    [RECORDS.knowledge.title]: { type: 'title' }, '업무 영역': { type: 'select', options: areas }, '최종 확인일': { type: 'date' },
-    '분류': { type: 'select', options: ['AI', '전력', '개발', '인프라', '업무절차', '기타'] }, '핵심 설명': { type: 'rich_text' }, '활용 목적': { type: 'rich_text' },
-    '신뢰 상태': { type: 'select', options: ['확인됨', '검토 필요', 'AI 보충'] }, '학습 상태': { type: 'select', options: ['미학습', '학습 중', '이해 완료'] },
-    '관련 프로젝트': { type: 'relation' },
   });
   n.addDataSource(DS.decision, {
     [RECORDS.decision.title]: { type: 'title' }, '업무 영역': { type: 'select', options: areas }, '결정일': { type: 'date' },
@@ -116,10 +109,6 @@ export async function seedDemo(n: FakeNotion, today = kstDate()) {
   await n.createPage(DS.journal, {
     [RECORDS.journal.title]: t(`${today}_입대의_업무일지`), [RECORDS.journal.area]: sel('입대의'), [RECORDS.journal.date]: d(today),
     '핵심 요약': r('엘리베이터 수리 안건 논의'), '관련 프로젝트': rel(p2.id),
-  });
-  await n.createPage(DS.knowledge, {
-    [RECORDS.knowledge.title]: t('API 게이트웨이 동작 방식'), '업무 영역': sel('회사'), '분류': sel('개발'), '신뢰 상태': sel('AI 보충'),
-    '학습 상태': sel('미학습'), '핵심 설명': r('요청 라우팅과 인증을 앞단에서 처리'), '최종 확인일': d(addDays(today, -3)), '관련 프로젝트': rel(p1.id),
   });
   await n.createPage(DS.decision, {
     [RECORDS.decision.title]: t('API 버전 관리 방식'), '업무 영역': sel('회사'), '결정일': d(addDays(today, -5)), '상태': sel('확정'),

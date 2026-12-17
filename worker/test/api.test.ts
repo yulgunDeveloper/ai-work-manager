@@ -193,7 +193,7 @@ describe('access restriction', () => {
     expect((await call('GET', `/api/records/${task.id}`)).status).toBe(404); // tasks are not "records"
     expect((await call('GET', '/api/tasks/not-an-id')).status).toBe(404);
   });
-  it('project detail lists related tasks, journals, knowledge and decisions', async () => {
+  it('project detail lists related tasks, journals and decisions', async () => {
     const { call, notion } = setup();
     const { seedDemo } = await import('../src/testing/seed.ts');
     const { p1 } = await seedDemo(notion, '2026-12-14');
@@ -202,7 +202,8 @@ describe('access restriction', () => {
     expect(res.completion).toBe('40%');
     expect(res.tasks.length).toBe(2);
     expect(res.journals.length).toBe(6);
-    expect(res.knowledge.length).toBe(1);
+    expect(res.knowledge).toBeUndefined();
+    expect((await call('POST', '/api/records/search', { kind: 'knowledge' })).status).toBe(400);
     expect(res.decisions.length).toBe(1);
   });
 });

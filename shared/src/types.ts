@@ -83,15 +83,15 @@ export interface Project {
   id: string; title: string; area: Area | null; status: string;
   purpose: string; risk: string; nextGoal: string;
   start: string | null; end: string | null;
-  taskIds: string[]; journalIds: string[]; knowledgeIds: string[]; decisionIds: string[];
+  taskIds: string[]; journalIds: string[]; decisionIds: string[];
   /** Notion 완료율 수식 결과(완료 ÷ 취소 제외 전체). 분모 0이면 '미산정' */
   completion: string;
   url: string;
 }
 
-export const RECORD_KINDS = ['journal', 'knowledge', 'decision'] as const;
+export const RECORD_KINDS = ['journal', 'decision'] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
-export const RECORD_LABEL: Record<RecordKind, string> = { journal: '업무일지', knowledge: '지식', decision: '결정' };
+export const RECORD_LABEL: Record<RecordKind, string> = { journal: '업무일지', decision: '결정' };
 
 export interface RecordItem {
   id: string; kind: RecordKind; title: string; area: Area | null;

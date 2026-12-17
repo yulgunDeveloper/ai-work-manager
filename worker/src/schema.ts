@@ -9,7 +9,7 @@ export const TASK = {
 
 export const PROJECT = {
   title: '프로젝트명', area: '업무 영역', status: '상태', purpose: '프로젝트 목적', risk: '위험요소', nextGoal: '다음 목표',
-  start: '시작일', end: '종료 예정일', tasks: '관련 업무', journals: '업무일지', knowledge: '관련 지식', decisions: '결정사항',
+  start: '시작일', end: '종료 예정일', tasks: '관련 업무', journals: '업무일지', decisions: '결정사항',
   completion: '완료율',
 } as const;
 
@@ -17,8 +17,6 @@ export const PROJECT = {
 export const RECORDS = {
   journal: { title: '일지명', area: '업무 영역', date: '업무일', summary: '핵심 요약', badge: null, project: '관련 프로젝트',
     fields: ['핵심 요약', '중요사항', '일정 연결'] },
-  knowledge: { title: '지식명', area: '업무 영역', date: '최종 확인일', summary: '핵심 설명', badge: '신뢰 상태', project: '관련 프로젝트',
-    fields: ['분류', '신뢰 상태', '학습 상태', '핵심 설명', '활용 목적'] },
   decision: { title: '결정명', area: '업무 영역', date: '결정일', summary: '결정 내용', badge: '상태', project: '관련 프로젝트',
     fields: ['상태', '결정자', '결정 내용', '결정 이유', '검토 대안', '재검토 조건'] },
 } as const;

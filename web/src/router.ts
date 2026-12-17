@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 export type Tab = 'today' | 'tasks' | 'records' | 'more' | 'projects';
 export interface Route { tab: Tab; id?: string; sub?: string; query: URLSearchParams }
 
-export const RECORD_SUBS = ['meetings', 'transcripts', 'journal', 'knowledge', 'decision'] as const;
+export const RECORD_SUBS = ['meetings', 'transcripts', 'journal', 'decision'] as const;
 export type RecordSub = (typeof RECORD_SUBS)[number];
 
 /** Rewrites a legacy hash to its new address, or returns null when it is current. */

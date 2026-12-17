@@ -5,7 +5,7 @@
 ## 1. Notion 통합 (Worker가 읽고 쓰는 권한)
 
 1. https://www.notion.so/profile/integrations 에서 **내부 통합**을 만듭니다. 기능은 *콘텐츠 읽기·업데이트·삽입*만 켭니다(사용자 정보 읽기는 끕니다).
-2. Notion의 **AI Work Manager · 오늘** 페이지 → `···` → *연결* → 방금 만든 통합을 추가합니다. 하위 DB 6개가 함께 연결됩니다.
+2. Notion의 **AI Work Manager · 오늘** 페이지 → `···` → *연결* → 방금 만든 통합을 추가합니다. 하위 DB 5개가 함께 연결됩니다.
 3. 통합 토큰(`ntn_…`)은 다음 4단계에서 Worker 비밀값으로만 저장합니다. 저장소나 채팅에 붙여넣지 않습니다.
 
 DB 식별자(data source ID)는 비밀값이 아니며 `worker/wrangler.toml`에 이미 들어 있습니다.
@@ -15,7 +15,6 @@ DB 식별자(data source ID)는 비밀값이 아니며 `worker/wrangler.toml`에
 | 업무 관리 | `43422e13-d20e-81b6-84cf-000bd69bb06e` |
 | 프로젝트 | `43422e13-d20e-817c-943e-000be27f0ba4` |
 | 업무일지 | `43422e13-d20e-81b0-94cd-000b0002900a` |
-| 업무 지식 | `43422e13-d20e-8123-8ca7-000be5f882c1` |
 | 의사결정 | `43422e13-d20e-8179-9139-000b5467263b` |
 
 ## 2. Google OAuth 클라이언트

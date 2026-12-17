@@ -98,7 +98,6 @@ export function toProject(page: NotionPage): Project {
     end: date(p[PROJECT.end]),
     taskIds: rel(p[PROJECT.tasks]),
     journalIds: rel(p[PROJECT.journals]),
-    knowledgeIds: rel(p[PROJECT.knowledge]),
     decisionIds: rel(p[PROJECT.decisions]),
     completion,
     url: page.url,

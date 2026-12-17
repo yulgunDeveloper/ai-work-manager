@@ -9,7 +9,7 @@ export interface Env {
   ALLOWED_SUBS: string;
   ALLOWED_ORIGINS: string;
   CALENDAR_IDS?: string;
-  DS_TASKS: string; DS_PROJECTS: string; DS_JOURNALS: string; DS_KNOWLEDGE: string; DS_DECISIONS: string;
+  DS_TASKS: string; DS_PROJECTS: string; DS_JOURNALS: string; DS_DECISIONS: string;
   /** Login sessions (DEV-10). */
   SESSIONS?: KVNamespace;
   /** The web app build (web/dist), served from the same origin as the API. */
@@ -48,7 +48,7 @@ export default {
         app: createApp({
           notion: new HttpNotion(env.NOTION_TOKEN),
           verify: googleVerifier({ clientId: env.GOOGLE_CLIENT_ID, allowedSubs }),
-          ds: { tasks: env.DS_TASKS, projects: env.DS_PROJECTS, journal: env.DS_JOURNALS, knowledge: env.DS_KNOWLEDGE, decision: env.DS_DECISIONS },
+          ds: { tasks: env.DS_TASKS, projects: env.DS_PROJECTS, journal: env.DS_JOURNALS, decision: env.DS_DECISIONS },
           origins: list(env.ALLOWED_ORIGINS),
           calendars: list(env.CALENDAR_IDS || 'primary'),
           sessions: env.SESSIONS ? new Sessions(kvSessionStore(env.SESSIONS)) : undefined,
