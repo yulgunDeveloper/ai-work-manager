@@ -8,33 +8,13 @@ import { useApi, useApp } from '../state.tsx';
 import { Empty, ErrorNote, Skeleton, SourceLink } from '../ui.tsx';
 import { IconBack, IconSearch } from '../icons.tsx';
 
-const emphasis = [
-  ['000000', /(?:\d{4}[-./년]\s*)?\d{1,2}[-./월]\s*\d{1,2}일?|\d{1,2}:\d{2}(?::\d{2})?|(?:오전|오후)?\s*\d{1,2}시(?:\s*\d{1,2}분)?/g],
-  ['C62828', /위험|오류|금지|주의사항|장애|실패|⚠️?/g],
-  ['C2410C', /담당자?|기한|마감|후속 조치|조치 필요|실행 업무|☐/g],
-  ['C2185B', /❗|📌|결정 사항|결정사항|핵심 결정|최종 결정|반드시|확정 사항|중요 사항|핵심 요약/g],
-  ['15803D', /\b(?:[A-Z]{2,}[0-9]*|TypeScript|React|Python|Java)\b|인공지능|기계학습|데이터베이스/g],
-  ['1565C0', /전력 AI|Notion|Cloudflare|GitHub|한국전력공사|전력거래소/g],
-  ['1565C0', /(?:화자|발언자|참석자|Speaker)\s*(?:\d+|[A-Z])|(?:^|[\s【\[])[가-힣]{2,4}\s*(?:부장|팀장|실장|과장|차장|대리|책임|선임)님?(?=\s*[:：\]】]|\t)|^(?!일시|기한|결정|회의|안건|담당|장소|시간|일정|주제|요약|내용|참석|중요)[가-힣]{2,4}(?=\s*[:：](?:\s|$))/gm],
-] as const;
-function segments(value:string) {
-  const marks:string[] = [];
-  for(const [color,pattern] of emphasis) {
-    for(const match of value.matchAll(pattern)) {
-      const start=match.index!;
-      for(let i=start;i<start+match[0].length;i++) marks[i] ??= color;
-    }
-  }
-  const parts:{text:string;color?:string}[]=[];
-  for(let i=0,j=0;i<value.length;i=j){
-    j=i+1;while(j<value.length && marks[j]===marks[i]) j++;
-    parts.push({text:value.slice(i,j),color:marks[i]});
-  }
-  return parts;
+import { palette, labels, colorName, plain, formatDocumentRuns, isSummary, isHeading, normalizeDocumentMarkers, type Run, type Color } from '../documentStyle.ts';
+
+function renderedRuns(runs:Run[]) {
+  return runs.map(({text,color,bold},i)=><span key={i} style={{color:'#'+palette[color as Color],fontWeight:bold?700:400}}>{text}</span>);
 }
-function highlight(value:string,enabled:boolean) {
-  return enabled ? segments(value).map(({text,color},i)=>color==='000000'? <span key={i} style={{color:'light-dark(black, white)',colorScheme:'light dark',fontWeight:400}}>{text}</span> : color?
-    <strong key={i} style={{color:color==='1565C0'?'light-dark(#1565C0, #91caff)':'#'+color,colorScheme:'light dark',fontWeight:700}}>{text}</strong>:text) : value;
+function highlight(value:string,enabled=true) {
+  return enabled ? renderedRuns(formatDocumentRuns(value)) : value;
 }
 
 interface Filters { q: string; from: string; to: string }
@@ -55,7 +35,7 @@ export function Records({ route }: { route: Route }) {
   const { area } = useApp();
   const tab = SUBS.find((x) => x.sub === route.sub) ?? SUBS[0];
   const { kind, titleWord } = tab;
-  const meetings = tab.sub === 'meetings'||tab.sub==='transcripts';
+  const meetings = false; // list/navigation keep their theme; document styling is scoped to detail
   const base = 'records/' + tab.sub;
   // Search terms stay in memory, never in the URL.
   const [draft, setDraft] = useState<Filters>({ q: '', from: '', to: '' });
@@ -135,40 +115,44 @@ function RecordDetail({ id, base }: { id: string; base: string }) {
         <div className="grow" />{r && <SourceLink href={r.url} label={meeting ? '노션 원본·첨부 열기' : '근거 원본 열기'} />}
       </div>
       {q.error && <ErrorNote error={q.error} onRetry={q.reload} />}
-      {!r ? q.loading && <Skeleton rows={6}/> : meeting ? <Editor record={r} base={base}/> : <><h2>{r.title}</h2>
+      {!r ? q.loading && <Skeleton rows={6}/> : meeting ? <Editor record={r} base={base}/> : <div className="documentView"><h2>{r.title}</h2>
           {r.fields['신뢰 상태'] === 'AI 보충' && <p className="callout warn"><span>AI 보충</span>회사에서 확인된 사실이 아니라 AI가 보충한 설명입니다.</p>}
-          <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{highlight(k,meeting)}</dt><dd>{highlight(v,meeting)}</dd></div>)}</dl>
+          <dl className="facts">{Object.entries(r.fields).map(([k, v]) => <div key={k} className={v.length > 24 ? 'wide' : ''}><dt>{k}</dt><dd>{highlight(v)}</dd></div>)}</dl>
           <div className="doc">
-            {r.blocks.map((b, i) => {
-              switch (b.type) {
-                case 'h1': case 'h2': return <h3 key={i}>{highlight(b.text,meeting)}</h3>;
-                case 'h3': return <h4 key={i}>{highlight(b.text,meeting)}</h4>;
-                case 'li': return <p key={i} className="li">{highlight(b.text,meeting)}</p>;
-                case 'todo': return <p key={i} className="li">{b.checked ? '☑' : '☐'} {highlight(b.text,meeting)}</p>;
-                case 'quote': return <blockquote key={i}>{highlight(b.text,meeting)}</blockquote>;
-                case 'code': return <pre key={i}>{highlight(b.text,meeting)}</pre>;
-                case 'divider': return <hr key={i} />;
-                default: return <p key={i}>{highlight(b.text,meeting)}</p>;
-              }
-            })}
+            {viewBlocks(r.blocks)}
             {!r.bodyComplete && <p className="hint">본문 일부만 표시했습니다. 전체는 원본에서 확인하세요.</p>}
           </div>
-          </>}
+          </div>}
     </article>
   );
 }
 
-type Run={text:string;color:string;bold:boolean};
-const palette:Record<string,string>={pink:'C2185B',green:'15803D',blue:'1565C0',orange:'C2410C',red:'C62828',purple:'7635A5',brown:'81512E',yellow:'977100',gray:'596579',default:'000000'};
-const labels=['핵심·결정','기술 용어','화자·기관','담당·기한','위험·오류','보라','갈색','노랑','회색','검정'];
-const colorName=(hex?:string)=>Object.keys(palette).find(k=>palette[k]===hex)||'default';
-function automatic(text:string):Run[]{
-  return segments(text).map(p=>({text:p.text,color:colorName(p.color),bold:!!p.color&&p.color!=='000000'}));
+function automatic(text:string):Run[]{ return formatDocumentRuns(text); }
+function viewBlocks(blocks:RD['blocks']) {
+  const seen=new Set<string>(); let number=0, sub=0, summary=false;
+  return blocks.map((b,i)=>{
+    const text=normalizeDocumentMarkers(b.text);
+    const value=renderedRuns(formatDocumentRuns(text,b.runs,seen));
+    if(b.type.startsWith('h')||isHeading(b.text)){
+      summary=isSummary(b.text);
+      const prefix=/^\s*\d+(?:\.\d+)*[.)]?\s+/.test(b.text)||summary?'':b.type==='h3'?(number||1)+'.'+(++sub)+'. ': (++number)+'. ';
+      if(b.type!=='h3')sub=0;
+      return b.type==='h3'?<h4 key={i}>{prefix}{value}</h4>:<h3 key={i}>{prefix}{value}</h3>;
+    }
+    switch(b.type){
+      case 'li':return <p key={i} className="li">{value}</p>;
+      case 'todo':return <p key={i} className="checklist">{b.checked?'☑️':'☐'} {value}</p>;
+      case 'quote':return <blockquote key={i}>{value}</blockquote>;
+      case 'code':return <pre key={i}>{b.text}</pre>;
+      case 'divider':return <hr key={i}/>;
+      default:return <p key={i} className={summary?'docSummary':undefined}>{value}</p>;
+    }
+  });
 }
 function draw(el:HTMLElement,runs:Run[]){
   el.replaceChildren(...runs.map(r=>{
     const node=document.createElement('span');
-    node.style.color='#'+(palette[r.color]||'000000');
+    node.style.color='#'+(palette[r.color as Color]||palette.default);
     node.style.fontWeight=r.bold?'700':'400';
     node.textContent=r.text;
     return node;
@@ -197,11 +181,11 @@ function read(el:HTMLElement){
   return out;
 }
 type Row=RD['blocks'][number];
-type Section={key:string;rows:Row[];heading:boolean;after?:string;hidden:boolean;label:string};
+type Section={key:string;rows:Row[];heading:boolean;after?:string;hidden:boolean;label:string;summary?:boolean;number?:string};
 function sections(r:RD,pivot:number,transcript:boolean){
   const result:Section[]=[];
   function part(rows:Row[],hidden:boolean,key:string){
-    let title:Row|undefined,body:Row[]=[];
+    let title:Row|undefined,body:Row[]=[]; let number=0,sub=0;
     function flush(){
       if(!body.length&&!title&&rows.some(b=>b.type!=='divider'))return;
       const label=title?.text.split('\n')[0]||'본문';
@@ -210,15 +194,22 @@ function sections(r:RD,pivot:number,transcript:boolean){
         body.unshift({...title,text:title.text.slice(label.length+1),runs:sliceRuns(runs,label.length+1)});
         title={...title,text:label,runs:sliceRuns(runs,0,label.length)};
       }
-      if(title)result.push({key:title.id,rows:[title],heading:true,hidden,label:'소제목'});
+      const summary=!!title&&isSummary(label)&&!transcript;
+      let prefix:string|undefined;
+      if(title&&!transcript&&!summary){
+        if(title.type==='h3'){++sub;prefix=(number||1)+'.'+sub+'.';}
+        else {++number;sub=0;prefix=number+'.';}
+        if(/^\s*\d+(?:\.\d+)*[.)]?\s+/.test(label)) prefix=undefined;
+      }
+      if(title)result.push({key:title.id,rows:[title],heading:true,hidden,label:'소제목',number:prefix});
       result.push({
-        key:body.length?'body-'+body[0].id:'new-'+(title?.id||key),rows:body,heading:false,hidden,after:title?.id,label:label+' 내용'
+        key:body.length?'body-'+body[0].id:'new-'+(title?.id||key),rows:body,heading:false,hidden,after:title?.id,label:label+' 내용',summary
       });
       body=[];
     }
     for(const b of rows){
       if(b.type==='divider')continue;
-      if(b.type.startsWith('h')||/^(?:❗|📌|✅)?\s*(?:중요\s*사항|핵심\s*요약|할\s*일|결정\s*사항)[:：]?$/.test(b.text.trim())){
+      if(b.type.startsWith('h')||isHeading(b.text)){
         flush();title=b;
       }else body.push(b);
     }
@@ -228,14 +219,14 @@ function sections(r:RD,pivot:number,transcript:boolean){
     part(r.blocks.slice(0,pivot),transcript,'minutes');
     part(r.blocks.slice(pivot),!transcript,'transcript');
   }else part(r.blocks,false,'end');
+  if(!transcript){
+    const i=result.findIndex(g=>g.summary&&!g.hidden);
+    if(i>0&&result[i-1].heading){const first=result.findIndex(g=>!g.hidden);if(first>=0&&first<i-1){const summary=result.splice(i-1,2);result.splice(first,0,...summary);}}
+  }
   return result;
 }
-const plain=(text:string):Run=>({text,color:'default',bold:false});
-const prefixOf=(b:Row)=>b.type==='todo'?(b.checked?'☑ ':'☐ '):b.type==='li'?'• ':'';
-function rowRuns(b:Row){
-  const styled=b.runs?.some(p=>p.color!=='default'||p.bold);
-  return styled&&b.runs?b.runs.map(p=>({...p,color:p.color.replace('_background','')})):automatic(b.text);
-}
+const prefixOf=(b:Row)=>b.type==='todo'?(b.checked?'☑️ ':'☐ '):b.type==='li'?'• ':'';
+function rowRuns(b:Row){return b.runs??automatic(b.text);}
 function groupRuns(rows:Row[]){
   return rows.flatMap((b,i)=>[...(i?[plain('\n')]:[]),...(prefixOf(b)?[plain(prefixOf(b))]:[]),...rowRuns(b)]);
 }
@@ -300,7 +291,13 @@ function Editor({record,base}:{record:RD;base:string}){
   const pivot=r.blocks.findIndex(b=>/녹취|녹음.*전사|대화 전문|화자별 전사문/.test(b.text)&& (b.type.startsWith('h')||b.text.length<30&&/^(?:#*\s*)?(?:원본\s*)?녹취록/.test(b.text)));
   const split=pivot>0||pivot===0&&r.title.includes('회의록');
   const transcript=split?part===1:/녹취|녹음/.test(r.title)&&!r.title.includes('회의록');
-  const groups=sections(r,pivot,transcript);
+  const seen=new Set<string>();
+  const groups=sections({...r,blocks:r.blocks.map((b,i)=>{
+    if(i===pivot)seen.clear();
+    const verbatim=split?i>=pivot:transcript;
+    const text=verbatim?b.text:normalizeDocumentMarkers(b.text);
+    return {...b,text,runs:formatDocumentRuns(text,b.runs,seen)};
+  })},pivot,transcript);
   const meta={title:r.title,date:r.date||''};
   const fields=()=>Array.from(form.current!.querySelectorAll<HTMLElement>('[data-block]'));
   function mark(el:HTMLElement){changed.current.add(el.dataset.block!);setDirty(true)}
@@ -313,7 +310,9 @@ function Editor({record,base}:{record:RD;base:string}){
     setError('');
     document.execCommand('styleWithCSS',false,'true');
     if(color)document.execCommand('foreColor',false,'#'+color);
-    if(!color||(color!=='000000')!==document.queryCommandState('bold'))document.execCommand('bold');
+    if(!color||(color!==palette.default&&color!==palette.gray)!==document.queryCommandState('bold'))document.execCommand('bold');
+    const raw=read(el);
+    if(color)draw(el,formatDocumentRuns(raw.map(p=>p.text).join(''),raw,new Set(),false));
     mark(el);
   }
   function restore(next:RD){
@@ -379,42 +378,53 @@ function Editor({record,base}:{record:RD;base:string}){
   async function download(){
     setBusy(true);setError('');
     try{
-      const {Document,Packer,Paragraph,TextRun}=await import('docx');
+      const {Document,Packer,Paragraph,TextRun,HeadingLevel}=await import('docx');
       const value=(key:string)=>form.current!.querySelector<HTMLInputElement>('[name="'+key+'"]')!.value;
       const title=transcript?value('title').replace(/회의록/g,'녹취록'):value('title');
-      const children=[new Paragraph({children:[new TextRun({text:title,bold:true,size:32})]}),new Paragraph([value('date'),r.area].filter(Boolean).join(' · '))];
-      function paragraph(runs:Run[],heading=false){
-        const lines:InstanceType<typeof TextRun>[]=[];
-        for(const run of runs)run.text.split('\n').forEach((text,i)=>lines.push(new TextRun({text,break:i?1:0,bold:heading||run.bold,color:palette[run.color],size:heading?26:21})));
-        children.push(new Paragraph({children:lines,spacing:{after:120}}));
+      const children=[new Paragraph({children:[new TextRun({text:title,bold:true,size:32,color:palette.default})],spacing:{after:120}}),new Paragraph({children:[new TextRun({text:[value('date'),r.area].filter(Boolean).join(' · '),color:palette.gray,size:20})],spacing:{after:240}})];
+      function paragraph(runs:Run[],heading=false,summary=false,number?:string){
+        const lines:InstanceType<typeof TextRun>[][]=[[]];
+        if(number)lines[0].push(new TextRun({text:number+' ',bold:true,color:palette.default,size:26}));
+        for(const run of runs)run.text.split('\n').forEach((text,i)=>{
+          if(i)lines.push([]);
+          if(text)lines.at(-1)!.push(new TextRun({text,bold:heading||run.bold,color:palette[run.color as Color]??palette.default,size:heading?26:22}));
+        });
+        for(const line of lines)children.push(new Paragraph({children:line,heading:heading?HeadingLevel.HEADING_2:undefined,keepNext:heading,spacing:{before:heading?260:0,after:120,line:340},...(summary?{shading:{fill:'FCEEF3'}}:{})}));
       }
+      const seen=new Set<string>();
       for(const el of fields().filter(e=>!e.closest('[hidden]'))){
-        const runs=read(el);
-        if(!runs.length)continue;
-
-        paragraph(runs,el.dataset.heading==='true');
+        const raw=read(el);
+        if(!raw.length)continue;
+        const runs=formatDocumentRuns(raw.map(p=>p.text).join(''),raw,seen);
+        const group=groups.find(g=>g.key===el.dataset.block);
+        paragraph(runs,el.dataset.heading==='true',!!group?.summary,group?.number);
       }
       const link=document.createElement('a');
       link.href=URL.createObjectURL(await Packer.toBlob(new Document({sections:[{children}]})));
-      link.download=title.replace(/[^가-힣a-zA-Z0-9 _.-]/g,'_').slice(0,110)+'.docx';
+      const date=value('date');
+      const kind=transcript?'원본녹취록':'회의록';
+      const name=title.replace(/^\d{4}-\d{2}-\d{2}[ _-]*/,'').replace(/(?:원본\s*)?(?:녹취록|회의록)/g,'').trim().replace(/[^가-힣a-zA-Z0-9 _.-]/g,'_').replace(/^[ _.-]+|[ _.-]+$/g,'').slice(0,90);
+      link.download=[date,name||'업무',kind].filter(Boolean).join('_')+'.docx';
       link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     }catch{setError('다운로드에 실패했습니다.')}finally{setBusy(false)}
   }
   return <div ref={form} key={epoch} className="paperEditor" onInput={()=>setDirty(true)}>
     <style>{`
-    .paperEditor{background:white;color:#192637;color-scheme:light;border-radius:12px;padding:12px;min-width:0}
-    .paperEditor input{color:#111;background:white;width:100%;border:1px solid #e2e7ee;border-radius:7px;padding:8px;font:inherit;min-width:0}
+    .paperEditor{background:white;color:#1F2937;color-scheme:light;border-radius:12px;padding:12px;min-width:0}
+    .paperEditor input{color:#1F2937;background:white;width:100%;border:1px solid #e2e7ee;border-radius:7px;padding:8px;font:inherit;min-width:0}
     .paperEditor button{font-size:13px;border-radius:7px;border:1px solid #dde4ec;padding:6px 9px;color:#30425b;background:white;cursor:pointer}
     .paperEditor button:disabled{opacity:.55}
     .paperEditor button[aria-pressed=true],.paperEditor button.save{background:#245bc9;color:white}
     .paperEditor .tools{position:sticky;top:0;z-index:3;background:white;padding:9px 0;border-block:1px solid #e4e9ef}
     .paperEditor .line{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-    .paperEditor [data-block]{padding:5px 6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.8;min-height:32px;outline:none;border-radius:5px;color:black}
+    .paperEditor [data-block]{padding:5px 6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.85;min-height:32px;outline:none;border-radius:5px;color:#1F2937}
     .paperEditor [data-block]:focus{box-shadow:0 0 0 2px #9abefc;background:#f9fbff}
-    .paperEditor [data-heading=true]{font-size:18px;margin-top:14px}
+    .paperEditor [data-heading=true]{font-size:18px;margin-top:22px;padding-top:4px;padding-bottom:4px}
+    .paperEditor section[data-summary=true] [data-block]{background:#FCEEF3;border-color:#f4d6e1}
+    .paperEditor .section-number{font-size:18px;font-weight:700;color:#1F2937;flex:none}
     .paperEditor [data-heading=true] *{font-weight:700!important}
-    .paperEditor [data-block]:empty:before{content:'본문 입력';color:#687990;pointer-events:none}
-    .paperEditor [data-heading=false]{border:1px solid #d5dce7;padding:12px;min-height:64px;margin-top:6px;border-radius:9px}
+    .paperEditor [data-block]:empty:before{content:'본문 입력';color:#6B7280;pointer-events:none}
+    .paperEditor [data-heading=false]{border:1px solid #e5e7eb;padding:12px;min-height:64px;margin-top:6px;margin-bottom:10px;border-radius:7px}
     `}</style>
     <div className="line">
       <input aria-label="제목" name="title" defaultValue={meta.title} disabled={busy} style={{flex:'1 1 135px',fontSize:17,fontWeight:700}}/>
@@ -422,15 +432,15 @@ function Editor({record,base}:{record:RD;base:string}){
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>다운로드</button>
     </div>
     <div className="line" style={{margin:'10px 0'}}>
-      <input aria-label="업무일" type="date" name="date" style={{width:155}} disabled={busy} defaultValue={meta.date}/>
+      <input aria-label="업무일" type="date" name="date" style={{width:155,color:'#6B7280'}} disabled={busy} defaultValue={meta.date}/>
       {split&&['회의록','녹취록'].map((v,i)=><button key={v} aria-pressed={part===i} onClick={()=>select(i)}>{v}</button>)}
     </div>
-    <div hidden={split&&transcript}>
+    <div hidden={split&&transcript} style={{color:'#6B7280'}}>
       {r.fields['일정 연결']}
     </div>
     <div className="tools">
       <div className="line" onMouseDown={e=>e.preventDefault()}>
-        {Object.values(palette).map((c,i)=><button key={c} disabled={busy} aria-label={labels[i]} title={labels[i]} onClick={()=>format(c)} style={{background:'#'+c,width:24,height:24,borderRadius:20}}/>)}
+        {(Object.keys(palette) as Color[]).map(k=><button key={k} disabled={busy} aria-label={labels[k]} title={labels[k]} onClick={()=>format(palette[k])} style={{background:'#'+palette[k],width:24,height:24,borderRadius:20}}/>)}
         <button disabled={busy} onClick={()=>format()}><b>굵게</b></button>
         <button disabled={busy} onClick={()=>{
           const el=fields().find(e=>e.contains(getSelection()?.anchorNode||null));
@@ -442,9 +452,10 @@ function Editor({record,base}:{record:RD;base:string}){
       </div>
       {error&&<div role="alert" style={{color:'#C62828'}}>{error}</div>}
     </div>
-    <p style={{fontSize:12,color:'#54657c'}}>항목별로 여러 줄을 한 번에 수정하거나 지울 수 있습니다.</p>
+    <p style={{fontSize:12,color:'#6B7280'}}>항목별로 여러 줄을 한 번에 수정하거나 지울 수 있습니다.</p>
     {!r.bodyComplete&&<p role="alert">본문 일부만 불러왔습니다. 전체 내용은 Notion에서 확인하세요.</p>}
-    {groups.map(g=><section key={g.key} hidden={g.hidden||deleted.has(g.key)}>
+    {groups.map(g=><section key={g.key} data-summary={g.summary||undefined} hidden={g.hidden||deleted.has(g.key)}>
+      {g.number&&<span className="section-number" aria-hidden="true">{g.number}</span>}
       <div role="textbox" aria-label={g.label} aria-multiline data-block={g.key} data-heading={g.heading} contentEditable={!busy}
         ref={el=>{
           if(!el||el.dataset.ready)return;
@@ -456,7 +467,7 @@ function Editor({record,base}:{record:RD;base:string}){
         onPaste={e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}}
         onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();document.execCommand('insertLineBreak')}}}/>
       {!g.heading&&(g.after||g.rows.length>0)&&!(split&&g.after===r.blocks[pivot].id)&&<div style={{textAlign:'right'}}>
-        <button type="button" disabled={busy||!r.bodyComplete} style={{border:0,color:'#9d3434',fontSize:12}} onClick={()=>{
+        <button type="button" disabled={busy||!r.bodyComplete} style={{border:0,color:'#C62828',fontSize:12}} onClick={()=>{
           const title=fields().find(el=>el.dataset.block===g.after)?.textContent?.trim()||'본문';
           if(!confirm('「'+title+'」 항목을 삭제할까요? 소제목과 바로 아래 편집칸이 함께 사라집니다. 저장 전에는 취소할 수 있습니다.'))return;
           const next=new Set(deleted);
