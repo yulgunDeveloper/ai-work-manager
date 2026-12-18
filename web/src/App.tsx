@@ -5,12 +5,13 @@ import { purgeLegacy } from './persist.ts';
 import { clearQueries, fetchQuery } from './query.ts';
 import { go, useRoute, type Route } from './router.ts';
 import { AppProvider, HOME_KEY, useApp } from './state.tsx';
-import { IconMore, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
+import { IconCalendar, IconMore, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
 import { Login } from './screens/Login.tsx';
 import { Today } from './screens/Today.tsx';
 import { Tasks } from './screens/Tasks.tsx';
 import { Projects } from './screens/Projects.tsx';
 import { Records } from './screens/Records.tsx';
+import { Month } from './screens/Month.tsx';
 import { More } from './screens/More.tsx';
 
 type Auth = { phase: 'out'; notice?: string } | { phase: 'checking' } | { phase: 'in'; name: string };
@@ -68,7 +69,8 @@ export function App() {
 
 const NAV = [
   { tab: 'today', label: '오늘', Icon: IconToday },
-  { tab: 'tasks', label: '업무', Icon: IconTasks },
+  { tab: 'tasks', label: '업무 목록', Icon: IconTasks },
+  { tab: 'month', label: '월간', Icon: IconCalendar },
   { tab: 'records', label: '기록', Icon: IconRecords },
   { tab: 'more', label: '더보기', Icon: IconMore },
 ] as const;
@@ -116,6 +118,7 @@ function Screen({ route }: { route: Route }) {
   switch (route.tab) {
     case 'tasks': return <Tasks route={route} />;
     case 'projects': return <Projects route={route} />;
+    case 'month': return <Month route={route} />;
     case 'records': return <Records route={route} />;
     case 'more': return <More />;
     default: return <Today />;

@@ -4,7 +4,7 @@ import { RECORD_LABEL, type RecordItem, type RecordKind } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
 import { useQuery } from '../query.ts';
 import { go, type RecordSub, type Route } from '../router.ts';
-import { useApi, useApp } from '../state.tsx';
+import { useApi, useApp, useHome } from '../state.tsx';
 import { Empty, ErrorNote, Skeleton, SourceLink } from '../ui.tsx';
 import { IconBack, IconSearch } from '../icons.tsx';
 
@@ -20,10 +20,12 @@ function highlight(value:string,enabled=true) {
 interface Filters { q: string; from: string; to: string }
 
 /**
- * 기록 탭 (DEV-02): 회의록 · 녹취록 · 업무일지 · 결정.
+ * 기록 탭 (DEV-02): 최근 기록 · 회의록 · 녹취록 · 업무일지 · 결정.
+ * 최근 기록은 첫 화면과 같은 home 데이터(최근 업무일지 10건)를 그대로 보여 준다: 추가 요청이 없다.
  * 회의록·녹취록은 업무일지 DB에서 제목에 ‘회의록’·‘녹취’가 들어간 항목이다(기존 회의록 탭 통합, 데이터 이동 없음).
  */
 const SUBS: { sub: RecordSub; label: string; kind: RecordKind; titleWord?: string }[] = [
+  { sub: 'recent', label: '최근 기록', kind: 'journal' },
   { sub: 'meetings', label: '회의록', kind: 'journal', titleWord: '회의록' },
   { sub: 'transcripts', label: '녹취록', kind: 'journal', titleWord: '녹취' },
   { sub: 'journal', label: RECORD_LABEL.journal, kind: 'journal' },
@@ -45,7 +47,9 @@ export function Records({ route }: { route: Route }) {
     : items);
   // First page is cached per search (DEV-01): returning to this tab shows it at once.
   const key = 'records/search:' + JSON.stringify(body) + '|' + applied.q;
-  const first = useQuery<RecordItem[]>(key, { fetcher: () => api<RecordItem[]>('records/search', { method: 'POST', resource: 'records', body: { ...body, cursor: null } }) });
+  const recent = tab.sub === 'recent';
+  const home = useHome();
+  const first = useQuery<RecordItem[]>(recent ? null : key, { fetcher: () => api<RecordItem[]>('records/search', { method: 'POST', resource: 'records', body: { ...body, cursor: null } }) });
   const [more, setMore] = useState<{ key: string; items: RecordItem[]; cursor: string | null; error: ApiError | null; loading: boolean }>({ key: '', items: [], cursor: null, error: null, loading: false });
   const pageKey = key + '|' + first.fetchedAt;
   const extra = more.key === pageKey ? more : { key: pageKey, items: [], cursor: null, error: null, loading: false };
@@ -73,6 +77,24 @@ export function Records({ route }: { route: Route }) {
         <div className="filters" role="tablist" aria-label="기록 종류">
           {SUBS.map((x) => <button key={x.sub} type="button" role="tab" aria-selected={x.sub === tab.sub} className={`filter${x.sub === tab.sub ? ' on' : ''}`} onClick={() => go(`records/${x.sub}`)}>{x.label}</button>)}
         </div>
+        {recent ? <>
+          {home.error && <ErrorNote error={home.error} onRetry={home.reload} />}
+          {!home.data ? home.loading && <Skeleton rows={4} />
+            : home.data.failed.includes('journals') ? <Empty>기록을 불러오지 못했습니다.</Empty>
+            : (() => {
+              const list = home.data.journals.filter((j) => !area || j.area === area);
+              return list.length ? (
+                <div className="list">{list.map((r) => (
+                  <button key={r.id} type="button" className={`row${r.id === id ? ' active' : ''}`} onClick={() => go(`${base}/${r.id}`)}>
+                    <div className="row-top"><span className="row-title">{r.title}</span></div>
+                    {r.summary && <div className="row-sub clamp">{r.summary}</div>}
+                    <div className="row-meta">{r.date && <span className="meta-text">{r.date}</span>}{!area && r.area && <span className="meta">{r.area}</span>}</div>
+                  </button>
+                ))}</div>
+              ) : <Empty>최근 기록이 없습니다.</Empty>;
+            })()}
+          <p className="hint">최근 업무일지와 회의록 10건입니다. 더 찾으려면 옆 탭에서 검색하세요.</p>
+        </> : <>
         <form className="search" onSubmit={submit} role="search">
           <label className="search-box"><IconSearch size={18} /><span className="sr-only">검색어</span>
             <input type="search" value={draft.q} maxLength={100} placeholder={titleWord ? `${tab.label} 제목 검색` : '제목·요약에서 검색'} onChange={(e) => setDraft({ ...draft, q: e.target.value })} />
@@ -95,6 +117,7 @@ export function Records({ route }: { route: Route }) {
           ))}</div>
         ) : loading ? <Skeleton rows={4} /> : !error && first.data && <Empty>{cursor ? '이 페이지에 결과가 없습니다. 더 보기로 이전 기록을 확인하세요.' : '조건에 맞는 기록이 없습니다.'}</Empty>}
         {cursor && <button type="button" className="btn btn-block" disabled={loading} onClick={loadMore}>{extra.loading ? '불러오는 중…' : '더 보기'}</button>}
+        </>}
       </div>
       {id && <div className="detail-pane"><RecordDetail key={id} id={id} base={base} /></div>}
     </div>

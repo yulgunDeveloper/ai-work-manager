@@ -182,7 +182,7 @@ test('TC-06 DEV-06 확인 필요 counts a follow-up due today, tile = list, KST 
   await createTask(page, title, '회사', { followUp: today });
   await page.locator('.nav a', { hasText: '오늘' }).click();
   await expect(tile).toHaveText(String(before + 1));
-  await expect(page.locator('section', { has: page.locator('#s-focus') }).locator('.task-card', { hasText: title })).toContainText('확인 예정: 오늘');
+  await expect(page.locator('section', { has: page.locator('#s-focus') }).locator('.mini-list li', { hasText: title })).toBeVisible();
   await page.locator('.tile', { hasText: '확인 필요' }).click();
   await expect(page.locator('.chip-on')).toContainText('확인 필요');
   await expect(page.locator('.list-pane .task-card')).toHaveCount(before + 1);
@@ -200,7 +200,7 @@ test('TC-19 complete in one click → Notion DONE, completion date, history; hom
   const dueTile = page.locator('.tile', { hasText: '오늘 마감' }).locator('.tile-n');
   await expect(dueTile).toHaveText('1');
 
-  await page.locator('.task-card', { hasText: title }).first().click();
+  await page.locator('#s-focus').locator('..').locator('..').locator('.mini-list button', { hasText: title }).click();
   await page.getByRole('button', { name: '완료 처리' }).click();
   await expect(page.locator('.detail-title .pill')).toHaveText('완료');
   await expect(page.getByLabel(/완료 근거/)).toHaveCount(0);
@@ -255,7 +255,7 @@ test('TC-15 edit conflict shows my value and the latest value, overwrites nothin
 
 test('TC-03/04 DEV-02/03 four-item menu, old links redirect, status filters wrap with counts', async ({ page }) => {
   await login(page);
-  await expect(page.locator('.nav a:not(.brand)')).toHaveText(['오늘', '업무', '기록', '더보기']);
+  await expect(page.locator('.nav a:not(.brand)')).toHaveText(['오늘', '업무 목록', '월간', '기록', '더보기']);
   await page.goto('#/meetings');
   await expect(page).toHaveURL(/#\/records\/meetings$/);
   await expect(page.getByRole('tab', { name: '회의록' })).toHaveAttribute('aria-selected', 'true');
@@ -279,7 +279,7 @@ test('TC-03/04 DEV-02/03 four-item menu, old links redirect, status filters wrap
 
 test('TC-21 no horizontal overflow and deep links survive a reload', async ({ page }) => {
   await login(page);
-  for (const tab of ['오늘', '업무', '기록', '더보기']) {
+  for (const tab of ['오늘', '업무', '월간', '기록', '더보기']) {
     await page.locator('.nav a', { hasText: tab }).click();
     await page.waitForLoadState('networkidle');
     await noHorizontalOverflow(page);
@@ -347,18 +347,28 @@ test('TC-25 records search keeps to the selected area', async ({ page }) => {
   expect(page.url()).not.toContain(encodeURIComponent('업무일지'));
 });
 
-test('월간 타임라인: bars span start to end, month moves, detail opens, no page overflow', async ({ page }) => {
-  await login(page, '#/tasks');
-  await page.getByRole('button', { name: '월간', exact: true }).click();
+test('월간 업무 기록: stats, project deadlines, task bars, month moves, detail opens, no overflow', async ({ page }) => {
+  await login(page, '#/today');
+  await expect(page.locator('.tl')).toHaveCount(0); // 첫 화면에는 월간 표가 없다
+  await expect(page.locator('#s-next')).toBeVisible();
+  await page.locator('.nav a', { hasText: '월간' }).click();
+  await expect(page.getByRole('heading', { name: '월간 업무 기록', level: 1 })).toBeVisible();
+  await expect(page.locator('.month-stats .tile-l')).toHaveText(['완료한 업무', '진행·남은 업무', '완료율', '평균 걸린 날']);
+  await expect(page.locator('.month-stats .tile', { hasText: '완료한 업무' }).locator('.tile-n')).toHaveText(/^[1-9]\d*$/);
+  const proj = page.locator('.tl[aria-label="프로젝트 기한"] .tl-row', { hasText: 'API 구조 개선' });
+  await expect(proj).toContainText('완료 40%');
+  await expect(proj.locator('.tl-solid')).toBeVisible();
+  await expect(page.getByText('기간이 없는 프로젝트: 관리비 집행 점검')).toBeVisible();
   const today = await kstToday(page);
   await expect(page.locator('.tl-nav h2')).toHaveText(`${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`);
-  const row = page.locator('.tl-row', { hasText: '서버 장애 원인 보고' });
+  const row = page.locator('.tl[aria-label="월간 업무 기간"] .tl-row', { hasText: '서버 장애 원인 보고' });
   await expect(row).toContainText('7일째');
-  await expect(page.locator('.tl-day.today b')).toHaveText(String(Number(today.slice(8))));
-  await expect(page.locator('.tl-day.today')).toBeInViewport();
+  const todayCol = page.locator('.tl[aria-label="월간 업무 기간"] .tl-day.today');
+  await expect(todayCol.locator('b')).toHaveText(String(Number(today.slice(8))));
+  await expect(todayCol).toBeInViewport();
   // The bar ends exactly at today's column (due today).
   const right = (l: ReturnType<Page['locator']>) => l.evaluate((e) => e.getBoundingClientRect().right);
-  expect(Math.abs((await right(row.locator('.tl-bar'))) - (await right(page.locator('.tl-day.today'))))).toBeLessThan(4);
+  expect(Math.abs((await right(row.locator('.tl-bar'))) - (await right(todayCol)))).toBeLessThan(4);
   await noHorizontalOverflow(page);
 
   await page.getByRole('button', { name: '이전 달' }).click();
@@ -368,6 +378,30 @@ test('월간 타임라인: bars span start to end, month moves, detail opens, no
   await page.getByRole('button', { name: '이번 달' }).click();
   await row.click();
   await expect(page.getByRole('heading', { name: '서버 장애 원인 보고' })).toBeVisible();
-  await expect(page).toHaveURL(/layout=month/);
+  await expect(page).toHaveURL(/#\/month\/[0-9a-f-]+$/);
+  await noHorizontalOverflow(page);
+  // 예전 주소(업무 탭 안의 월간 보기)는 새 탭으로 이어진다.
+  await page.goto('#/tasks?layout=month&month=2026-11');
+  await expect(page).toHaveURL(/#\/month\?month=2026-11$/);
+});
+
+test('첫 화면에는 최근 기록이 없고, 기록 페이지 맨 앞 탭이 최근 기록', async ({ page }) => {
+  await login(page, '#/today');
+  await expect(page.locator('#s-proj')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '최근 기록' })).toHaveCount(0);
+  // 진행 중인 프로젝트는 오늘 일정 바로 아래(같은 칸)
+  const below = await page.evaluate(() => {
+    const next = document.querySelector('#s-cal')!.closest('section')!.getBoundingClientRect();
+    const proj = document.querySelector('#s-proj')!.closest('section')!.getBoundingClientRect();
+    return proj.top >= next.bottom && Math.abs(proj.left - next.left) < 2;
+  });
+  expect(below).toBe(true);
+  await page.locator('.nav a', { hasText: '기록' }).click();
+  await expect(page).toHaveURL(/#\/records$/);
+  await expect(page.getByRole('tab')).toHaveText(['최근 기록', '회의록', '녹취록', '업무일지', '결정']);
+  await expect(page.getByRole('tab', { name: '최근 기록' })).toHaveAttribute('aria-selected', 'true');
+  await page.locator('.list-pane .row').first().click();
+  await expect(page).toHaveURL(/#\/records\/recent\/[0-9a-f-]+$/);
+  await expect(page.locator('.detail-pane h2, .detail-pane .paperEditor').first()).toBeVisible();
   await noHorizontalOverflow(page);
 });

@@ -1,10 +1,10 @@
 import { greetingName } from './displayName.ts';
 import {
-  TODAY_VIEWS, applyView, countToday, formatKoreanDate, isOpen, kstDate, type CalendarEvent, type Task, type TodayView,
+  STATUS_LABEL, TODAY_VIEWS, applyView, byPriority, countToday, formatKoreanDate, isOpen, kstDate, type CalendarEvent, type Task, type TodayView,
 } from '@awm/shared';
 import { go } from '../router.ts';
 import { useApi, useApp, useHome, type Loaded } from '../state.tsx';
-import { Empty, ErrorNote, PartialNote, Section, Skeleton, TaskCard, timeOf, safeUrl } from '../ui.tsx';
+import { Empty, ErrorNote, PartialNote, Section, Skeleton, dueLabel, followUpLabel, timeOf, safeUrl } from '../ui.tsx';
 import { IconCalendar, IconExternal } from '../icons.tsx';
 
 const TILES: { key: TodayView | 'waiting'; tone: string }[] = [
@@ -23,11 +23,12 @@ export function Today() {
   // Same function for the tiles and for the lists behind them (DEV-06).
   const counts = h ? countToday(tasks, today) : null;
   const attention = h ? applyView(tasks, 'attention', today) : [];
-  const shown = new Set(attention.map((t) => t.id));
-  const inProgress = tasks.filter((t) => t.status === 'IN_PROGRESS' && !shown.has(t.id));
-  const waiting = tasks.filter((t) => t.status === 'WAITING' && !shown.has(t.id));
+  // 앞으로 할 일: 오늘 처리할 업무를 뺀 나머지 미완료 업무, 마감이 가까운 순(마감 없는 업무는 뒤).
+  const focusIds = new Set(attention.map((t) => t.id));
+  const upcoming = tasks.filter((t) => !focusIds.has(t.id))
+    .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || byPriority(a, b));
+  const UPCOMING_MAX = 8;
   const projects = h ? h.projects.filter((p) => !area || p.area === area) : [];
-  const journals = h ? h.journals.filter((j) => !area || j.area === area).slice(0, 5) : [];
   const openTask = (id: string) => go(`tasks/${id}`);
   const waitingCount = h ? tasks.filter(t => t.status === 'WAITING').length : undefined;
 
@@ -59,22 +60,29 @@ export function Today() {
 
       <div className="grid-2">
         <div>
+          {/* 제목만 한 줄씩 (자세한 내용은 누르면 업무 화면에서). */}
           <Section title="오늘 처리할 업무" id="s-focus" count={h ? attention.length : null}
             action={attention.length > 0 && <button type="button" className="link" onClick={() => go('tasks?view=attention')}>목록으로</button>}>
-            {!h && home.loading ? <Skeleton /> : h && (attention.length
-              ? <div className="list">{attention.map((t) => <TaskCard key={t.id} t={t} onOpen={() => openTask(t.id)} showArea={!area} />)}</div>
+            {!h && home.loading ? <Skeleton rows={2} /> : h && (attention.length
+              ? <ul className="mini-list">{attention.map((t) => (
+                <li key={t.id}><button type="button" onClick={() => openTask(t.id)}>
+                  <span className="mini-title">{t.important && <span className="imp-mini" aria-label="중요">★</span>}{t.title}</span>
+                  {(() => { const l = dueLabel(t.due, today) ?? followUpLabel(t.followUp, today); return l && <span className={`mini-when ${l.tone}`}>{l.text}</span>; })()}
+                </button></li>
+              ))}</ul>
               : <Empty>오늘 마감·확인할 업무가 없습니다.</Empty>)}
           </Section>
-          {inProgress.length > 0 && (
-            <Section title="진행 중" id="s-prog" count={inProgress.length}>
-              <div className="list">{inProgress.map((t) => <TaskCard key={t.id} t={t} onOpen={() => openTask(t.id)} showArea={!area} />)}</div>
-            </Section>
-          )}
-          {waiting.length > 0 && (
-            <Section title="대기" id="s-wait" count={waiting.length}>
-              <div className="list">{waiting.map((t) => <TaskCard key={t.id} t={t} onOpen={() => openTask(t.id)} showArea={!area} />)}</div>
-            </Section>
-          )}
+          <Section title="앞으로 할 일" id="s-next" count={h ? upcoming.length : null}
+            action={upcoming.length > UPCOMING_MAX && <button type="button" className="link" onClick={() => go('tasks')}>전체 보기</button>}>
+            {!h && home.loading ? <Skeleton rows={2} /> : h && (upcoming.length
+              ? <ul className="mini-list">{upcoming.slice(0, UPCOMING_MAX).map((t) => (
+                <li key={t.id}><button type="button" onClick={() => openTask(t.id)}>
+                  <span className="mini-title">{t.important && <span className="imp-mini" aria-label="중요">★</span>}{t.title}</span>
+                  <span className="mini-when">{t.due ? `${md(t.due)} 마감` : t.followUp ? `${md(t.followUp)} 확인` : STATUS_LABEL[t.status]}</span>
+                </button></li>
+              ))}</ul>
+              : <Empty>남은 업무가 없습니다.</Empty>)}
+          </Section>
         </div>
         <div>
           <CalendarCard q={cal} />
@@ -92,23 +100,14 @@ export function Today() {
               ))}</div>
             </Section>
           )}
-          <Section title="최근 기록" id="s-jr" action={<button type="button" className="link" onClick={() => go('records/journal')}>전체</button>}>
-            {h?.failed.includes('journals') ? <Empty>기록을 불러오지 못했습니다.</Empty>
-              : !h ? <Skeleton rows={2} />
-              : journals.length ? (
-                <div className="list">{journals.map((j) => (
-                  <button key={j.id} type="button" className="row" onClick={() => go(`records/${j.title.includes('회의록') ? 'meetings' : 'journal'}/${j.id}`)}>
-                    <div className="row-top"><span className="row-title">{j.title}</span></div>
-                    {j.summary && <div className="row-sub clamp">{j.summary}</div>}
-                  </button>
-                ))}</div>
-              ) : <Empty>최근 기록이 없습니다.</Empty>}
-          </Section>
         </div>
       </div>
+
     </div>
   );
 }
+
+const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
 export function Progress({ label }: { label: string }) {
   const pct = /^(\d+)%$/.exec(label)?.[1];
