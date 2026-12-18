@@ -17,6 +17,7 @@ export const isOpen = (t: Pick<Task, 'status'>) => !CLOSED.includes(t.status);
  * - 확인 필요: 확인 예정일 ≤ 오늘인 미완료 업무
  * - 기한 초과: 마감일 < 오늘인 미완료 업무
  * - 중요 업무: 중요 표시된 미완료 업무
+ * - 오늘 처리할 업무: 오늘 마감 · 확인 필요 · 기한 초과 중 하나. 날짜로만 고른다(중요 표시만으로는 넣지 않는다).
  */
 export const TODAY_VIEWS = {
   dueToday: '오늘 마감',
@@ -41,7 +42,7 @@ export function matchesView(t: Task, view: TaskView, today: string): boolean {
     case 'overdue': return isOverdue(t.due, t.status, today);
     case 'important': return t.important;
     case 'high': return t.priority === 'HIGH';
-    case 'attention': return (['dueToday', 'followUp', 'overdue', 'important'] as const).some((v) => matchesView(t, v, today));
+    case 'attention': return (['dueToday', 'followUp', 'overdue'] as const).some((v) => matchesView(t, v, today));
   }
 }
 

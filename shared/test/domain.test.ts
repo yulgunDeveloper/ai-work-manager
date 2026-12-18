@@ -59,6 +59,13 @@ describe('DEV-06 today aggregation (KST)', () => {
     const tasks = [both, task({ due: '2026-12-01' }), task({ due: '2026-12-20' }), task({ due: '2026-12-01', status: 'DONE' })];
     expect(countToday(tasks, today)).toEqual({ dueToday: 1, followUp: 1, overdue: 1, important: 1, attention: 2 });
   });
+  it('오늘 처리할 업무는 날짜로만 고른다: 마감이 남은 중요 업무는 넣지 않는다', () => {
+    const later = task({ due: '2026-12-28', important: true });
+    const noDate = task({ important: true });
+    const dueNow = task({ due: '2026-12-15', important: true });
+    expect(applyView([later, noDate, dueNow], 'attention', today)).toEqual([dueNow]);
+    expect(countToday([later, noDate, dueNow], today)).toMatchObject({ important: 3, attention: 1 });
+  });
   it('summary numbers equal the filtered list lengths', () => {
     const tasks = Array.from({ length: 40 }, (_, i) => task({
       due: i % 3 ? `2026-12-${String(10 + (i % 10)).padStart(2, '0')}` : null,
