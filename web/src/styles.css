@@ -433,3 +433,23 @@ form.panel { display: flex; flex-direction: column; gap: 14px; }
 .struct-edit textarea { font-family: ui-monospace, Consolas, monospace; font-size: var(--fs-sm); line-height: 1.5; resize: vertical; }
 .struct-edit .hint code { font-size: var(--fs-xs); padding: 1px 4px; border-radius: 4px; background: var(--surface-2); }
 .struct-actions { display: flex; gap: 8px; }
+
+/* 로그인 전 예시 화면 안내: 모든 화면 맨 위에 고정, 진한 주황 띠 + 흰 글자(밝은·어두운 테마 공통) */
+.topbar.is-demo { background: #b34700; color: #fff; backdrop-filter: none; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); }
+.demo-bar { display: flex; align-items: center; gap: 12px; margin-right: auto; min-width: 0; }
+.demo-tag { flex: none; padding: 4px 12px; border-radius: 999px; background: #fff; color: #b34700; font-size: var(--fs-sm); font-weight: 800; letter-spacing: 0.02em; }
+.demo-text { margin: 0; font-size: var(--fs-sm); color: #fff; opacity: 0.95; min-width: 0; }
+.demo-text strong { color: #fff; font-weight: 800; opacity: 1; }
+.btn.demo-login { flex: none; background: #fff; border-color: #fff; color: #b34700; font-weight: 800; }
+.btn.demo-login:hover { background: #fff3e8; }
+.topbar.is-demo .icon-btn { color: #fff; }
+.login-demo { margin-top: 14px; }
+.topbar.is-demo .area-select select { color: var(--ink); }
+@media (max-width: 760px) {
+  /* 휴대폰: 한 줄 띠(예시 · 예시 화면입니다 · 로그인하러 가기), 영역 선택은 다음 줄 */
+  .topbar.is-demo { flex-wrap: wrap; row-gap: 8px; padding: 8px 12px; }
+  .demo-bar { width: 100%; gap: 8px; }
+  .demo-more { display: none; }
+  .demo-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btn.demo-login { min-height: 40px; padding: 6px 12px; font-size: var(--fs-sm); }
+}

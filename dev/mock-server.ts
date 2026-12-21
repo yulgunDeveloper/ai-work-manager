@@ -9,6 +9,7 @@ import { createApp } from '../worker/src/app.ts';
 import { AuthError } from '../worker/src/auth.ts';
 import { DS, makeFake, seedDemo } from '../worker/src/testing/seed.ts';
 import { MemorySessionStore, Sessions } from '../worker/src/session.ts';
+import { DEMO_PREFIX, createDemo } from '../worker/src/demo.ts';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const notion = makeFake();
@@ -44,10 +45,12 @@ const app = createApp({
   origins: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173', 'http://localhost:5174', 'http://127.0.0.1:5174'],
   verify: async (token) => {
     if (token === 'owner') return { sub: 'u1', name: '테스트', email: '' };
-    if (token === 'stranger') throw new AuthError(403, '이 계정은 접근이 허용되지 않았습니다.');
+    if (token === 'stranger') throw new AuthError(403, '허용되지 않은 계정입니다. 개발자에게 문의하세요.');
     throw new AuthError(401, '로그인이 필요합니다.');
   },
 });
+
+const demo = createDemo({ origins: ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:4173', 'http://127.0.0.1:4173'], secureCookies: false });
 
 // Test hooks (mock server only): make the next Notion calls fail, or write "from elsewhere".
 createServer(async (req, res) => {
@@ -75,7 +78,7 @@ createServer(async (req, res) => {
   }
   const headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
-  const r = await app(new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method!) ? undefined : Buffer.concat(chunks) }));
+  const r = await (url.pathname.startsWith(DEMO_PREFIX) ? demo : app)(new Request(url, { method: req.method, headers, body: ['GET', 'HEAD'].includes(req.method!) ? undefined : Buffer.concat(chunks) }));
   res.writeHead(r.status, Object.fromEntries(r.headers));
   res.end(Buffer.from(await r.arrayBuffer()));
 }).listen(PORT, '127.0.0.1', () => console.log(`mock API on http://127.0.0.1:${PORT} (fictional data)`));

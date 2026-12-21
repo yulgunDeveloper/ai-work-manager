@@ -46,7 +46,7 @@ export function googleVerifier(opts: { clientId: string; allowedSubs: string[]; 
     if (!ok || !ISSUERS.has(payload.iss) || payload.aud !== opts.clientId || typeof payload.exp !== 'number' || payload.exp < now - 30)
       throw new AuthError(401, '로그인이 만료되었거나 올바르지 않습니다.');
     // Never auto-enrol the first visitor: only pre-registered Google account ids are allowed.
-    if (!allowed.has(String(payload.sub))) throw new AuthError(403, '이 계정은 접근이 허용되지 않았습니다.');
+    if (!allowed.has(String(payload.sub))) throw new AuthError(403, '허용되지 않은 계정입니다. 개발자에게 문의하세요.');
     return { sub: String(payload.sub), name: String(payload.given_name ?? payload.name ?? ''), email: String(payload.email ?? '') };
   };
 }

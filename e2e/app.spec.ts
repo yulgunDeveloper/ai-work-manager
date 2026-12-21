@@ -4,8 +4,14 @@ const MOCK = 'http://127.0.0.1:8787/__mock';
 const uniq = () => Math.random().toString(36).slice(2, 8);
 const kstToday = (page: Page) => page.evaluate(() => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10));
 
-async function login(page: Page, path = '') {
+/** 로그인 전에는 예시 화면이 먼저 뜨므로, 띠의 '로그인하러 가기' → 개발용 로그인. */
+async function toLoginScreen(page: Page, path = '') {
   await page.goto(path);
+  await page.locator('.demo-bar').getByRole('button', { name: '로그인하러 가기' }).click();
+  await expect(page.getByRole('button', { name: /개발용 로그인/ })).toBeVisible();
+}
+async function login(page: Page, path = '') {
+  await toLoginScreen(page, path);
   await page.getByRole('button', { name: /개발용 로그인/ }).click();
   await expect(page.locator('.nav')).toBeVisible();
 }
@@ -36,12 +42,20 @@ const apiCalls = (page: Page) => {
 };
 
 test('TC-16/17 data only after login; another account is refused; logout + back leaves nothing', async ({ page, context }) => {
+  // 로그인 전: 예시 화면(가짜 데이터)과 눈에 띄는 로그인 버튼. 요청은 모두 /api/demo/ 로만 간다.
+  const seen = apiCalls(page);
   await page.goto('');
+  await expect(page.locator('.demo-bar')).toContainText('예시 화면입니다');
+  await expect(page.locator('.tile').first()).toBeVisible();
+  expect(seen.filter((u) => !/^\w+ demo\//.test(u) && !/^GET (me|home)$/.test(u))).toEqual([]); // 실제 API는 로그인 확인(me)과 미리 받기(home) 401뿐
+  await page.locator('.demo-bar').getByRole('button', { name: '로그인하러 가기' }).click();
   await expect(page.getByRole('heading', { name: '오늘의 업무' })).toBeVisible();
   await expect(page.locator('.tile')).toHaveCount(0);
 
-  await page.getByRole('button', { name: '허용되지 않은 계정으로 시도' }).click();
-  await expect(page.getByRole('alert')).toContainText('허용되지 않았습니다');
+  await expect(page.getByRole('button', { name: /허용되지 않은 계정/ })).toHaveCount(0); // 로그인 화면에는 로그인과 '로그인 없이' 링크만
+  await expect(page.getByRole('button', { name: '로그인 없이 예시 화면 둘러보기' })).toBeVisible();
+  await page.getByRole('button', { name: /개발용 로그인/ }).click({ modifiers: ['Shift'] }); // 허용되지 않은 계정으로 시도
+  await expect(page.getByRole('alert')).toHaveText('허용되지 않은 계정입니다. 개발자에게 문의하세요.');
   await expect(page.locator('.tile')).toHaveCount(0);
 
   await page.getByRole('button', { name: /개발용 로그인/ }).click();
@@ -50,16 +64,15 @@ test('TC-16/17 data only after login; another account is refused; logout + back 
   await expect(page.locator('.row').first()).toBeVisible();
   await page.locator('.nav a', { hasText: '더보기' }).click();
   await page.getByRole('button', { name: '로그아웃' }).click();
-  await expect(page.getByRole('heading', { name: '오늘의 업무' })).toBeVisible();
+  // 로그아웃하면 다시 예시 화면(띠가 보이고 데이터는 가짜)
+  await expect(page.locator('.demo-bar')).toBeVisible();
   expect((await context.cookies()).find((c) => c.name === 'awm_sid')).toBeUndefined();
   await page.goBack();
   await page.goBack();
-  await expect(page.locator('.row')).toHaveCount(0);
-  await expect(page.locator('.tile')).toHaveCount(0);
-  expect(await page.content()).not.toContain('서버 장애 원인 보고');
+  await expect(page.locator('.demo-bar')).toBeVisible();
   // A reload after logout stays logged out.
   await page.reload();
-  await expect(page.getByRole('button', { name: /개발용 로그인/ })).toBeVisible();
+  await expect(page.locator('.demo-bar')).toBeVisible();
 });
 
 test('TC-01 DEV-10 login survives reload and a new tab; cookie is HttpOnly; nothing secret in storage', async ({ page, context }) => {
@@ -93,8 +106,7 @@ test('TC-01 DEV-10 login survives reload and a new tab; cookie is HttpOnly; noth
 
 test('TC-02 DEV-01 switching tabs reuses cached data (no repeat request inside the fresh window)', async ({ page }) => {
   const seen = apiCalls(page);
-  await page.goto('');
-  await expect(page.getByRole('button', { name: /개발용 로그인/ })).toBeVisible();
+  await toLoginScreen(page);
   const atLogin = seen.length; // the logged-out prefetch (401) before this is not counted
   await page.getByRole('button', { name: /개발용 로그인/ }).click();
   await expect(page.locator('.tile-n').first()).not.toHaveText('–');
@@ -450,4 +462,48 @@ test('프로젝트 코드 구조도: 보기, 편집 미리보기, 저장', async
   await expect(box).toHaveCount(0);
   await page.reload();
   await expect(page.locator('figure.struct .struct-file', { hasText: name })).toBeVisible();
+});
+
+test('로그인 전 예시 화면: 모든 탭에 진한 예시 띠, 실제 데이터와 섞이지 않고, 로그인하면 내 화면', async ({ page, request }) => {
+  // 실제(로그인) 쪽에만 있는 업무를 하나 만든다.
+  const only = `실제에만 있는 업무 ${uniq()}`;
+  await login(page, '#/today');
+  const res = await page.evaluate(async (title) => (await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'k-' + Math.random().toString(36).slice(2, 12), title, area: '회사' }) })).status, only);
+  expect(res).toBe(201);
+  await page.locator('.nav a', { hasText: '더보기' }).click();
+  await page.getByRole('button', { name: '로그아웃' }).click();
+
+  const bar = page.locator('.demo-bar');
+  for (const tab of ['오늘', '프로젝트', '업무 목록', '월간', '기록', '더보기']) {
+    await page.locator('.nav a', { hasText: tab }).click();
+    await expect(bar).toBeVisible();
+    await expect(bar.locator('.demo-tag')).toHaveText('예시');
+    await expect(bar).toBeInViewport();
+  }
+  // 진한 배경 + 흰 글자
+  const look = await page.locator('.topbar.is-demo').evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e.querySelector('.demo-text strong')!).color]);
+  expect(look).toEqual(['rgb(179, 71, 0)', 'rgb(255, 255, 255)']);
+  // 예시 화면: 영역은 회사·개인만, 일반 개발 업무만
+  await expect(page.locator('.area-select option')).toHaveText(['전체 영역', '회사', '개인']);
+  await page.locator('.nav a', { hasText: '오늘' }).click();
+  await expect(page.getByText('운영 서버 응답 지연 원인 분석').first()).toBeVisible();
+  expect(await page.locator('main').innerText()).not.toMatch(/수광선|입대의|관리비|엘리베이터/);
+  await page.locator('.nav a', { hasText: '프로젝트' }).click();
+  await page.locator('.list-pane .row').first().click();
+  await expect(page.locator('.detail-pane figure.struct, .detail-pane .detail-title').first()).toBeVisible();
+  await expect(page.getByText('Notion에서 열기')).toHaveCount(0); // 가짜 데이터라 열 Notion 페이지가 없다
+  await page.locator('.nav a', { hasText: '업무 목록' }).click();
+  await expect(page.locator('.task-card').first()).toBeVisible();
+  await expect(page.getByText(only)).toHaveCount(0);
+  // 스크롤해도 띠는 위에 남는다
+  await page.mouse.wheel(0, 2000);
+  await expect(bar).toBeInViewport();
+  await noHorizontalOverflow(page);
+
+  // 로그인하러 가기 → 로그인하면 실제 데이터
+  await bar.getByRole('button', { name: /로그인하러 가기/ }).click();
+  await page.getByRole('button', { name: /개발용 로그인/ }).click();
+  await expect(page.locator('.demo-bar')).toHaveCount(0);
+  await page.locator('.nav a', { hasText: '업무 목록' }).click();
+  await expect(page.getByText(only)).toBeVisible();
 });

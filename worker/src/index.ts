@@ -2,6 +2,7 @@ import { createApp } from './app.ts';
 import { googleVerifier } from './auth.ts';
 import { HttpNotion } from './notion.ts';
 import { Sessions, kvSessionStore } from './session.ts';
+import { DEMO_PREFIX, createDemo } from './demo.ts';
 
 export interface Env {
   NOTION_TOKEN: string;
@@ -18,6 +19,7 @@ export interface Env {
 
 const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 let cached: { key: string; app: (r: Request) => Promise<Response> } | null = null;
+let demo: { key: string; handle: (r: Request) => Promise<Response> } | null = null;
 
 /** Security headers for the app shell and static files (wrangler.toml sets run_worker_first). */
 const PAGE_HEADERS: Record<string, string> = {
@@ -37,6 +39,12 @@ export default {
       // index.html must always revalidate so a deploy is picked up on the next visit; hashed assets can be cached.
       if ((out.headers.get('Content-Type') ?? '').includes('text/html')) out.headers.set('Cache-Control', 'no-cache');
       return out;
+    }
+    // 로그인 없이 둘러보기: 실제 Notion·세션과 분리된 가짜 데이터(demo.ts).
+    if (url.pathname.startsWith(DEMO_PREFIX)) {
+      const dkey = env.ALLOWED_ORIGINS ?? '';
+      if (!demo || demo.key !== dkey) demo = { key: dkey, handle: createDemo({ origins: list(env.ALLOWED_ORIGINS) }) };
+      return demo.handle(req);
     }
     const key = [env.GOOGLE_CLIENT_ID, env.ALLOWED_SUBS, env.ALLOWED_ORIGINS, env.CALENDAR_IDS, !!env.SESSIONS].join('|');
     if (!cached || cached.key !== key) {

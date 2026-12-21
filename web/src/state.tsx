@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { byPriority, countToday, isOpen, type Area, type HomeData, type Task } from '@awm/shared';
+import { byPriority, countToday, isOpen, type Area, type HomeData, type Task, AREAS } from '@awm/shared';
 import { api, setCalendarToken, getCalendarToken } from './api.ts';
 import { requestCalendar, revokeCalendar, signOutGoogle } from './google.ts';
 import { clearCalendar, loadCalendar, loadPrefs, saveCalendar, savePrefs } from './persist.ts';
@@ -21,17 +21,25 @@ interface Ctx {
   disconnectCalendar: () => void;
   logout: () => void;
   toast: (msg: string, tone?: 'ok' | 'warn') => void;
+  /** 로그인 전 예시 화면 */
+  demo: boolean;
+  /** 고를 수 있는 영역(예시 화면은 회사·개인만) */
+  areas: readonly Area[];
 }
 const AppCtx = createContext<Ctx>(null as never);
+const DEMO_CAL = 'demo-calendar';
+const DEMO_AREAS: readonly Area[] = ['회사', '개인'];
 export const useApp = () => useContext(AppCtx);
 
-export function AppProvider(props: { name: string; onLogout: () => void; children: ReactNode }) {
-  const [area, setAreaState] = useState<Area | ''>(() => loadPrefs().areaFilter);
-  const [defaultArea, setDefaultAreaState] = useState<Area | ''>(() => loadPrefs().defaultArea);
+export function AppProvider(props: { name: string; onLogout: () => void; children: ReactNode; demo?: boolean }) {
+  // 예시 화면은 내 설정(영역 필터·기본 영역)을 읽지도 쓰지도 않는다.
+  const [area, setAreaState] = useState<Area | ''>(() => (props.demo ? '' : loadPrefs().areaFilter));
+  const [defaultArea, setDefaultAreaState] = useState<Area | ''>(() => (props.demo ? '' : loadPrefs().defaultArea));
   const [calendar, setCalendar] = useState<CalState>('off');
   const [toastMsg, setToast] = useState<{ msg: string; tone: 'ok' | 'warn'; id: number } | null>(null);
-  const setArea = useCallback((a: Area | '') => { setAreaState(a); savePrefs({ areaFilter: a }); }, []);
-  const setDefaultArea = useCallback((a: Area | '') => { setDefaultAreaState(a); savePrefs({ defaultArea: a }); }, []);
+  // 체험 중 바꾼 영역·설정은 이 브라우저의 내 설정에 저장하지 않는다.
+  const setArea = useCallback((a: Area | '') => { setAreaState(a); if (!props.demo) savePrefs({ areaFilter: a }); }, [props.demo]);
+  const setDefaultArea = useCallback((a: Area | '') => { setDefaultAreaState(a); if (!props.demo) savePrefs({ defaultArea: a }); }, [props.demo]);
   const refresh = useCallback(() => invalidate(), []);
 
   // Returning to the tab after a while refreshes what is on screen (no background polling).
@@ -63,6 +71,8 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
   }, []);
 
   const connectCalendar = useCallback(async () => {
+    // 체험: Google에 묻지 않고 가짜 일정 토큰을 쓴다(서버도 가짜 일정만 돌려준다).
+    if (props.demo) { applyCalendarToken(DEMO_CAL, Date.now() + 3600_000); invalidatePrefix('calendar'); return; }
     setCalendar('connecting');
     try {
       const { token, expiresIn } = await requestCalendar();
@@ -73,7 +83,7 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
     } catch {
       setCalendar('denied');
     }
-  }, [applyCalendarToken]);
+  }, [applyCalendarToken, props.demo]);
 
   armAutoReconnect.current = () => {
     if (autoReconnect.current) return;
@@ -84,14 +94,19 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
   };
 
   useEffect(() => {
+    if (props.demo) {
+      applyCalendarToken(DEMO_CAL, Date.now() + 3600_000);
+      return () => { clearTimeout(calTimer.current); if (getCalendarToken() === DEMO_CAL) setCalendarToken(null); };
+    }
     const stored = loadCalendar();
     if (!stored.wanted) return;
     if (stored.token && stored.token.expiresAt - Date.now() > 60_000) applyCalendarToken(stored.token.token, stored.token.expiresAt);
     else armAutoReconnect.current();
     return () => { clearTimeout(calTimer.current); autoReconnect.current?.(); };
-  }, [applyCalendarToken]);
+  }, [applyCalendarToken, props.demo]);
 
   const disconnectCalendar = useCallback(() => {
+    if (props.demo) { setCalendarToken(null); clearTimeout(calTimer.current); setCalendar('off'); return; }
     const t = getCalendarToken();
     if (t) revokeCalendar(t);
     setCalendarToken(null);
@@ -99,9 +114,10 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
     autoReconnect.current?.();
     clearCalendar();
     setCalendar('off');
-  }, []);
+  }, [props.demo]);
 
   const logout = useCallback(async () => {
+    if (props.demo) { clearQueries(); props.onLogout(); return; } // 체험: 서버 세션도 Google도 건드리지 않는다
     const t = getCalendarToken();
     if (t) revokeCalendar(t);
     setCalendarToken(null);
@@ -116,7 +132,7 @@ export function AppProvider(props: { name: string; onLogout: () => void; childre
   }, [props]);
 
   return (
-    <AppCtx.Provider value={{ name: props.name, area, setArea, defaultArea, setDefaultArea, refresh, calendar, connectCalendar, disconnectCalendar, logout, toast }}>
+    <AppCtx.Provider value={{ name: props.name, area, setArea, defaultArea, setDefaultArea, refresh, calendar, connectCalendar, disconnectCalendar, logout, toast, demo: !!props.demo, areas: props.demo ? DEMO_AREAS : AREAS }}>
       {props.children}
       {toastMsg && <div key={toastMsg.id} className={`toast toast-${toastMsg.tone}`} role="status">{toastMsg.msg}</div>}
     </AppCtx.Provider>

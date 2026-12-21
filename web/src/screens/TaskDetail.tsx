@@ -1,7 +1,7 @@
 import { confirmLeave, useUnsaved } from './useUnsaved.ts';
 import { useState, type FormEvent } from 'react';
 import {
-  AREAS, PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, formatKst, historyReason, isMajorHistory, isOpen, needsReason,
+  PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, formatKst, historyReason, isMajorHistory, isOpen, needsReason,
   type HistoryEntry, type Task, type TaskDetail as TD, type TaskInput,
 } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
@@ -201,6 +201,7 @@ const TEXTS: Field[] = ['nextAction', 'doneCriteria', 'requester', 'assignee', '
 const DATES: Field[] = ['due', 'followUp', 'requestedOn'];
 
 function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; onCancel: () => void }) {
+  const { areas } = useApp();
   const s = useSave(task, onDone);
   const [v, setV] = useState<Record<Field, any>>(() => Object.fromEntries((Object.keys(LABEL) as Field[]).map((k) => [k, (task as any)[k] ?? ''])) as Record<Field, any>);
   const [reason, setReason] = useState('');
@@ -225,7 +226,7 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
     <form className="stack" onSubmit={submit}>
       <label className="field">업무명<input value={v.title} onChange={set('title')} required maxLength={200} /></label>
       <div className="field-row">
-        <label className="field">영역<select value={v.area} onChange={set('area')}>{AREAS.map((a) => <option key={a}>{a}</option>)}</select></label>
+        <label className="field">영역<select value={v.area} onChange={set('area')}>{(areas.includes(v.area) ? areas : [...areas, v.area]).map((a) => <option key={a}>{a}</option>)}</select></label>
         <label className="field">상태<select value={v.status} onChange={set('status')}>{STATUSES.map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}</select></label>
         <label className="field">우선순위<select value={v.priority} onChange={set('priority')}>{PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}</select></label>
       </div>

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { AREAS, type Area } from '@awm/shared';
+import type { Area } from '@awm/shared';
 import { lastSuccess, requestCount } from '../api.ts';
 import { useApp } from '../state.tsx';
 import { IconCalendar } from '../icons.tsx';
@@ -10,7 +10,7 @@ import './More.css';
 const NAMES: Record<string, string> = { home: '오늘·업무', tasks: '업무 상세', projects: '프로젝트', records: '기록', calendar: '캘린더' };
 
 export function More() {
-  const { name, calendar, connectCalendar, disconnectCalendar, logout, defaultArea, setDefaultArea, toast } = useApp();
+  const { name, calendar, connectCalendar, disconnectCalendar, logout, defaultArea, setDefaultArea, toast, demo, areas } = useApp();
   const [saved, setSaved] = useState(greetingName);
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState(false);
@@ -37,7 +37,9 @@ export function More() {
         <div className="more-line">
           <span className="more-avatar" aria-hidden="true">{Array.from(saved || name || '나')[0]}</span>
           <div className="more-grow"><strong>{name || 'Google 계정'}</strong><small>Google 계정으로 로그인 중</small></div>
-          <button type="button" className="btn btn-small" onClick={logout}>로그아웃</button>
+          {demo
+            ? <button type="button" className="btn btn-primary btn-small" onClick={logout}>로그인하러 가기</button>
+            : <button type="button" className="btn btn-small" onClick={logout}>로그아웃</button>}
         </div>
         <form onSubmit={submit} className="more-settings">
           <div>
@@ -53,7 +55,7 @@ export function More() {
           <label>업무 등록 기본 영역
             <select value={defaultArea} onChange={e => setDefaultArea(e.target.value as Area | '')}>
               <option value="">자동 (최근 사용 영역)</option>
-              {AREAS.map(a => <option key={a} value={a}>{a}</option>)}
+              {areas.map(a => <option key={a} value={a}>{a}</option>)}
             </select>
           </label>
           <small>설정은 이 브라우저에 저장됩니다. 이름을 비우고 저장하면 계정 이름을 사용합니다.</small>

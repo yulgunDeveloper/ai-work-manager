@@ -19,6 +19,11 @@ export const setUnauthorizedHandler = (fn: () => void) => { hooks.onUnauthorized
 export const setCalendarToken = (t: string | null) => { hooks.calendarToken = t; };
 export const getCalendarToken = () => hooks.calendarToken;
 
+/** 로그인 전 둘러보기: 모든 요청을 /api/demo/ (가짜 데이터)로 보낸다. 저장하지 않으므로 새로고침하면 다시 로그인 여부부터 확인한다. */
+let demoMode = false;
+export const setDemo = (on: boolean) => { demoMode = on; inflight.clear(); };
+export const isDemo = () => demoMode;
+
 /** Last successful fetch time per resource, shown on the "더보기" screen. */
 export const lastSuccess = new Map<string, Date>();
 /** Number of API requests sent in this tab (shown on 더보기 for performance checks). */
@@ -35,7 +40,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     let res: Response;
     requestCount.value++;
     try {
-      res = await fetch(BASE + '/api/' + path, {
+      res = await fetch(BASE + '/api/' + (demoMode ? 'demo/' : '') + path, {
         method,
         headers: {
           ...(init.body ? { 'Content-Type': 'application/json' } : {}),

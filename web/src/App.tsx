@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AREAS, type Area } from '@awm/shared';
-import { api, ApiError, setUnauthorizedHandler } from './api.ts';
+import type { Area } from '@awm/shared';
+import { api, ApiError, setDemo, setUnauthorizedHandler } from './api.ts';
 import { purgeLegacy } from './persist.ts';
 import { clearQueries, fetchQuery } from './query.ts';
 import { go, useRoute, type Route } from './router.ts';
@@ -14,7 +14,8 @@ import { Records } from './screens/Records.tsx';
 import { Month } from './screens/Month.tsx';
 import { More } from './screens/More.tsx';
 
-type Auth = { phase: 'out'; notice?: string } | { phase: 'checking' } | { phase: 'in'; name: string };
+/** demo: 로그인 전 기본 화면. 가짜 예시 데이터로 앱 전체를 둘러본다(맨 위 띠에서 로그인하러 갈 수 있다). */
+type Auth = { phase: 'out'; notice?: string } | { phase: 'checking' } | { phase: 'in'; name: string } | { phase: 'demo' };
 
 export function App() {
   // Until the server answers whether the session cookie is valid, show neither the login screen nor data (DEV-10).
@@ -22,7 +23,13 @@ export function App() {
   const phase = useRef<Auth['phase']>('checking');
   phase.current = auth.phase;
 
-  const signedOut = useCallback((notice?: string) => { clearQueries(); setAuth({ phase: 'out', notice }); }, []);
+  /** 로그인하지 않은 상태: 알릴 말이 있으면 로그인 화면, 없으면 예시 화면. */
+  const signedOut = useCallback((notice?: string) => {
+    clearQueries();
+    if (notice) { setDemo(false); setAuth({ phase: 'out', notice }); }
+    else { setDemo(true); setAuth({ phase: 'demo' }); }
+  }, []);
+  const toLogin = useCallback(() => { setDemo(false); clearQueries(); setAuth({ phase: 'out' }); }, []);
 
   useEffect(() => {
     purgeLegacy();
@@ -37,7 +44,8 @@ export function App() {
       (e) => {
         if (!alive) return;
         clearQueries();
-        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) setAuth({ phase: 'out', notice: e.status === 403 ? e.message : undefined });
+        if (e instanceof ApiError && e.status === 401) { setDemo(true); setAuth({ phase: 'demo' }); }
+        else if (e instanceof ApiError && e.status === 403) setAuth({ phase: 'out', notice: e.message });
         else setAuth({ phase: 'out', notice: e instanceof ApiError ? `${e.message} 잠시 후 다시 시도하세요.` : undefined });
       },
     );
@@ -46,6 +54,7 @@ export function App() {
 
   /** Google ID token → server session cookie (one exchange; the token is not kept). */
   const onToken = useCallback(async (credential: string) => {
+    setDemo(false);
     setAuth({ phase: 'checking' });
     try {
       const r = await api<{ name: string }>('auth/session', { method: 'POST', body: { credential } });
@@ -53,16 +62,19 @@ export function App() {
       void fetchQuery(HOME_KEY);
       setAuth({ phase: 'in', name: r.data.name });
     } catch (e) {
-      const msg = e instanceof ApiError && e.status === 403 ? '이 계정은 접근이 허용되지 않았습니다. 본인 계정으로 다시 로그인하세요.'
+      const msg = e instanceof ApiError && e.status === 403 ? '허용되지 않은 계정입니다. 개발자에게 문의하세요.'
         : e instanceof ApiError ? e.message : '로그인하지 못했습니다.';
       setAuth({ phase: 'out', notice: msg });
     }
   }, []);
 
+  if (auth.phase === 'demo') {
+    return <AppProvider name="체험" demo onLogout={toLogin}><Shell demo onLogin={toLogin} /></AppProvider>;
+  }
   if (auth.phase !== 'in') {
     return auth.phase === 'checking'
       ? <main className="login" aria-busy="true"><div className="login-card"><div className="logo" aria-hidden="true">✓</div><p className="hero-sub">불러오는 중…</p></div></main>
-      : <Login onToken={onToken} notice={auth.notice} />;
+      : <Login onToken={onToken} notice={auth.notice} onDemo={() => signedOut()} />;
   }
   return <AppProvider name={auth.name} onLogout={() => signedOut()}><Shell /></AppProvider>;
 }
@@ -76,9 +88,9 @@ const NAV = [
   { tab: 'more', label: '더보기', Icon: IconMore },
 ] as const;
 
-function Shell() {
+function Shell({ demo, onLogin }: { demo?: boolean; onLogin?: () => void }) {
   const route = useRoute();
-  const { area, setArea, refresh } = useApp();
+  const { area, setArea, refresh, areas } = useApp();
   useEffect(() => { if (!location.hash) go('today', true); }, []);
   useEffect(() => { document.querySelector('main')?.scrollTo?.(0, 0); }, [route.tab]);
   const current = route.tab;
@@ -98,12 +110,19 @@ function Shell() {
         ))}
       </nav>
       <div className="body">
-        <div className="topbar">
+        <div className={`topbar${demo ? ' is-demo' : ''}`}>
+          {demo && (
+            <div className="demo-bar" role="region" aria-label="체험 안내">
+              <span className="demo-tag">예시</span>
+              <p className="demo-text"><strong>예시 화면입니다<span className="demo-more"> · 체험용 가짜 데이터입니다.</span></strong><span className="demo-more"> 내 업무와 프로젝트는 로그인하면 보입니다.</span></p>
+              <button type="button" className="btn demo-login" onClick={onLogin}>로그인하러 가기 →</button>
+            </div>
+          )}
           <label className="area-select">
             <span className="sr-only">영역</span>
             <select value={area} onChange={(e) => setArea(e.target.value as Area | '')}>
               <option value="">전체 영역</option>
-              {AREAS.map((a) => <option key={a} value={a}>{a}</option>)}
+              {areas.map((a) => <option key={a} value={a}>{a}</option>)}
             </select>
           </label>
           <button type="button" className="icon-btn" onClick={refresh} aria-label="새로고침" title="새로고침"><IconRefresh /></button>

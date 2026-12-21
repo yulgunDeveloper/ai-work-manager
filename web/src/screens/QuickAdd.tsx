@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { AREAS, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type Area, type Task } from '@awm/shared';
+import { PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type Area, type Task } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
 import { quickAddArea, savePrefs } from '../persist.ts';
 import { newKey, taskSaved, useApp } from '../state.tsx';
@@ -19,13 +19,13 @@ const DETAIL_TEXT = [
 export function QuickAdd({ variant = 'inline', onCreated, onClose, startDetailed = false }: {
   variant?: 'inline' | 'panel'; onCreated?: (t: Task) => void; onClose?: () => void; startDetailed?: boolean;
 }) {
-  const { area: filter, defaultArea, toast } = useApp();
+  const { area: filter, defaultArea, toast, demo, areas } = useApp();
   const key = useRef(newKey());
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [detailed, setDetailed] = useState(startDetailed);
-  const initialArea = (): Area => defaultArea || quickAddArea(filter);
+  const initialArea = (): Area => (demo ? filter || '회사' : defaultArea || quickAddArea(filter));
   const [v, setV] = useState({ title: '', area: initialArea() as Area, due: '', important: false, priority: 'NORMAL', status: 'TODO', followUp: '', requestedOn: '',
     nextAction: '', doneCriteria: '', requester: '', assignee: '', waitReason: '' });
   const set = (k: keyof typeof v) => (e: { target: { value: string; checked?: boolean; type?: string } }) => {
@@ -52,7 +52,7 @@ export function QuickAdd({ variant = 'inline', onCreated, onClose, startDetailed
     try {
       const r = await api<{ task: Task; existing: boolean }>('tasks', { method: 'POST', body });
       taskSaved(r.data.task);
-      savePrefs({ lastArea: v.area });
+      if (!demo) savePrefs({ lastArea: v.area });
       toast(r.data.existing ? '이미 저장된 업무입니다. 중복 없이 기존 업무를 유지했습니다.' : `‘${r.data.task.title}’ 업무를 등록했습니다.`);
       if (r.warning) toast(r.warning, 'warn');
       key.current = newKey();
@@ -80,7 +80,7 @@ export function QuickAdd({ variant = 'inline', onCreated, onClose, startDetailed
       </div>
       <div className="qa-options">
         <label className="field compact">영역
-          <select name="area" value={v.area} onChange={set('area')}>{AREAS.map((a) => <option key={a}>{a}</option>)}</select>
+          <select name="area" value={v.area} onChange={set('area')}>{areas.map((a) => <option key={a}>{a}</option>)}</select>
         </label>
         <label className="field compact"><span>마감일 <span className="opt">(선택)</span></span>
           <input type="date" name="due" value={v.due} onChange={set('due')} />

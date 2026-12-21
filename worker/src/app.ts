@@ -607,7 +607,7 @@ export function createApp(deps: Deps) {
     if (sid && deps.sessions) {
       const s = await deps.sessions.resolve(sid);
       if (s) {
-        if (allowedSubs && !allowedSubs.has(s.who.sub)) throw new AuthError(403, '이 계정은 접근이 허용되지 않았습니다.');
+        if (allowedSubs && !allowedSubs.has(s.who.sub)) throw new AuthError(403, '허용되지 않은 계정입니다. 개발자에게 문의하세요.');
         return { who: s.who, viaCookie: true, setCookie: s.renewMaxAge ? sessionCookie(sid, s.renewMaxAge, secure) : undefined };
       }
     }

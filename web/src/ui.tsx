@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import {
   LEGACY_STATUS_LABEL, PRIORITY_LABEL, STATUS_LABEL, daysBetween, isOpen, kstDate, type Priority, type Status, type Task,
 } from '@awm/shared';
-import type { ApiError } from './api.ts';
+import { isDemo, type ApiError } from './api.ts';
 import { IconAlert, IconExternal, IconRefresh } from './icons.tsx';
 
 /** Status chip: colour + text, never colour alone (DEV-05, DEV-11). */
@@ -128,7 +128,8 @@ export function safeUrl(u: string | undefined): string | null {
   } catch { return null; }
 }
 export function SourceLink({ href, label = 'Notion에서 열기' }: { href: string; label?: string }) {
-  const u = safeUrl(href);
+  // 예시 화면의 가짜 데이터에는 열 수 있는 Notion 페이지가 없다.
+  const u = isDemo() ? null : safeUrl(href);
   if (!u) return null;
   return <a className="ext" href={u} target="_blank" rel="noreferrer noopener">{label}<IconExternal size={15} /></a>;
 }
