@@ -275,6 +275,10 @@ test('업무 수정: 기존 프로젝트를 고르고, 새 이름을 쓰고 Ente
   await form.getByRole('button', { name: `${fresh} 연결 해제` }).click();
   await form.getByRole('button', { name: '저장', exact: true }).click();
   await expect(page.locator('.detail-projs .proj-link')).toHaveText(['API 구조 개선']);
+  // 업무 목록 줄에도 첫 화면과 같은 프로젝트 이름표(버튼 아님)
+  const listRow = page.locator('.list-pane .row', { hasText: title });
+  await expect(listRow.locator('.title-line .proj-tag')).toHaveText('API 구조 개선');
+  await expect(listRow.locator('button.proj-tag')).toHaveCount(0);
 });
 
 test('TC-15 edit conflict shows my value and the latest value, overwrites nothing', async ({ page, request }) => {

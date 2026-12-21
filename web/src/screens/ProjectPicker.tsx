@@ -4,7 +4,7 @@ import { api, ApiError } from '../api.ts';
 import { invalidatePrefix } from '../query.ts';
 import { go } from '../router.ts';
 import { useApi, useApp } from '../state.tsx';
-import { tagColor } from './Today.tsx';
+import { tagColor } from '../ui.tsx';
 
 /** 프로젝트 ID → 이름. 프로젝트 목록을 한 번 읽어 쓴다. */
 export function useProjectNames(extra: Project[] = []) {

@@ -466,3 +466,12 @@ button.proj-tag { border: 0; cursor: pointer; font: inherit; font-size: var(--fs
 .proj-pick > .proj-tags { margin: 2px 0 4px; }
 .proj-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .proj-option { opacity: .85; max-width: 16em; }
+
+/* 업무 목록 줄: 프로젝트 이름표 + 제목 (첫 화면과 같은 모양) */
+.title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.title-line .proj-tag { max-width: 45%; }
+@media (max-width: 600px) {
+  .title-line { flex-wrap: wrap; gap: 4px 8px; }
+  .title-line .proj-tag { max-width: 100%; }
+  .title-line .row-title { flex-basis: 100%; }
+}

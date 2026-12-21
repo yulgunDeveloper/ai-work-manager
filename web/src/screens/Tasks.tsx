@@ -10,6 +10,7 @@ import { Empty, ErrorNote, PartialNote, Skeleton, TaskCard } from '../ui.tsx';
 import { IconClose, IconPlus } from '../icons.tsx';
 import { TaskDetail } from './TaskDetail.tsx';
 import { QuickAdd } from './QuickAdd.tsx';
+import { useProjectNames } from './ProjectPicker.tsx';
 
 /** 상태 필터 (DEV-03): 미완료 · 전체 · 5개 상태. Wraps onto new lines instead of scrolling sideways. */
 type Filter = 'open' | 'all' | Status;
@@ -33,6 +34,7 @@ export function Tasks({ route }: { route: Route }) {
   const today = kstDate();
   const home = useHome();
   const open = home.data ? home.data.tasks.filter((t) => isOpen(t) && (!area || t.area === area)) : null;
+  const { name: projectName } = useProjectNames();
   const areaQs = area ? `&area=${encodeURIComponent(area)}` : '';
   const closedStatus = filter === 'DONE' || filter === 'CANCELLED' ? filter : filter === 'all' ? 'closed' : null;
   const closed = useApi<Task[]>(closedStatus ? `tasks?status=${closedStatus}${areaQs}` : null);
@@ -103,7 +105,7 @@ export function Tasks({ route }: { route: Route }) {
         {loading ? <Skeleton rows={5} /> : items && (
           items.length ? (
             <div className="list">
-              {items.map((t) => <TaskCard key={t.id} t={t} active={t.id === id} showArea={!area} onOpen={() => go(`tasks/${t.id}${keep()}`)} />)}
+              {items.map((t) => <TaskCard key={t.id} t={t} active={t.id === id} showArea={!area} projectName={projectName} onOpen={() => go(`tasks/${t.id}${keep()}`)} />)}
             </div>
           ) : <Empty>{view ? `${TASK_VIEWS[view]} 업무가 없습니다.` : `${FILTER_LABEL(filter)} 업무가 없습니다.`}</Empty>
         )}

@@ -52,7 +52,16 @@ export function followUpLabel(day: string | null, today = kstDate()): { text: st
  *   회사 업무 | 확인 예정: 오늘
  * Empty optional values take no space.
  */
-export function TaskCard({ t, onOpen, active, showArea = true }: { t: Task; onOpen: () => void; active?: boolean; showArea?: boolean }) {
+/** 프로젝트마다 늘 같은 색: id로 다섯 색 중 하나를 고른다. */
+export function tagColor(id: string) {
+  let n = 0;
+  for (const c of id) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+  return n % 5;
+}
+
+/** projectName: 프로젝트 ID → 이름. 주면 업무 제목 앞에 첫 화면과 같은 프로젝트 이름표를 붙인다(버튼 아님). */
+export function TaskCard({ t, onOpen, active, showArea = true, projectName }: { t: Task; onOpen: () => void; active?: boolean; showArea?: boolean; projectName?: (id: string) => string | null }) {
+  const projs = projectName ? t.projectIds.map((id) => ({ id, name: projectName(id) })).filter((p): p is { id: string; name: string } => !!p.name) : [];
   const today = kstDate();
   const open = isOpen(t);
   const due = open ? dueLabel(t.due, today) : null;
@@ -67,7 +76,12 @@ export function TaskCard({ t, onOpen, active, showArea = true }: { t: Task; onOp
         {t.important && <><ImportantBadge /><span className="dot" aria-hidden="true">·</span></>}
         <PriorityTag p={t.priority} /><span className="dot" aria-hidden="true">·</span><StatusPill s={t.status} />
       </div>
-      <span className="row-title">{t.title}</span>
+      {projs.length ? (
+        <div className="title-line">
+          <span className={`proj-tag pt-${tagColor(projs[0].id)}`} title={projs.map((p) => p.name).join(', ')}>{projs[0].name}{projs.length > 1 && ` +${projs.length - 1}`}</span>
+          <span className="row-title">{t.title}</span>
+        </div>
+      ) : <span className="row-title">{t.title}</span>}
       {sub && <div className="row-sub">{sub}</div>}
       {(showArea && t.area) || due || fu || t.calSync === '실패' || t.doneOn ? (
         <div className="row-meta">

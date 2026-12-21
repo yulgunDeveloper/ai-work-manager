@@ -4,7 +4,7 @@ import {
 } from '@awm/shared';
 import { go } from '../router.ts';
 import { useApi, useApp, useHome, type Loaded } from '../state.tsx';
-import { Empty, ErrorNote, PartialNote, Section, Skeleton, dueLabel, followUpLabel, timeOf, safeUrl } from '../ui.tsx';
+import { Empty, ErrorNote, PartialNote, Section, Skeleton, dueLabel, followUpLabel, tagColor, timeOf, safeUrl } from '../ui.tsx';
 import { IconCalendar, IconExternal } from '../icons.tsx';
 
 const TILES: { key: TodayView | 'waiting'; tone: string }[] = [
@@ -159,9 +159,3 @@ function CalendarCard({ q }: { q: Loaded<CalendarEvent[]> }) {
   );
 }
 
-/** 프로젝트마다 늘 같은 색: id로 다섯 색 중 하나를 고른다. */
-export function tagColor(id: string) {
-  let n = 0;
-  for (const c of id) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-  return n % 5;
-}
