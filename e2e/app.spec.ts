@@ -470,10 +470,16 @@ test('로그인 전 예시 화면: 모든 탭에 진한 예시 띠, 실제 데�
   await login(page, '#/today');
   const res = await page.evaluate(async (title) => (await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'k-' + Math.random().toString(36).slice(2, 12), title, area: '회사' }) })).status, only);
   expect(res).toBe(201);
+  await page.evaluate(() => localStorage.setItem('awm.greeting', '내이름'));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '내이름님, 오늘 할 일' })).toBeVisible();
   await page.locator('.nav a', { hasText: '더보기' }).click();
   await page.getByRole('button', { name: '로그아웃' }).click();
 
   const bar = page.locator('.demo-bar');
+  // 로그인했을 때 정한 표시 이름은 예시 화면에 나오지 않는다(항상 '체험님').
+  await page.locator('.nav a', { hasText: '오늘' }).click();
+  await expect(page.getByRole('heading', { name: '체험님, 오늘 할 일' })).toBeVisible();
   for (const tab of ['오늘', '프로젝트', '업무 목록', '월간', '기록', '더보기']) {
     await page.locator('.nav a', { hasText: tab }).click();
     await expect(bar).toBeVisible();
