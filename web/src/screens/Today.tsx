@@ -101,7 +101,7 @@ export function Today() {
               <div className="list">{projects.slice(0, 4).map((p) => (
                 <button key={p.id} type="button" className="row" onClick={() => go(`projects/${p.id}`)}>
                   <div className="row-top"><span className="row-title">{p.title}</span><span className="meta">{p.status}</span></div>
-                  <Progress label={p.completion} />
+                  <Progress label={p.completion} code={p.code} />
                   {p.nextGoal && <div className="row-sub">다음 목표 → {p.nextGoal}</div>}
                 </button>
               ))}</div>
@@ -116,11 +116,12 @@ export function Today() {
 
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 
-export function Progress({ label }: { label: string }) {
+export function Progress({ label, code }: { label: string; code?: { done: number; total: number } | null }) {
   const pct = /^(\d+)%$/.exec(label)?.[1];
   return (
-    <div className="progress" aria-label={`완료율 ${label}`}>
+    <div className="progress" aria-label={`완료율 ${label}${code ? `, 코드 기준 파일 ${code.total}개 중 ${code.done}개 완료` : ''}`}>
       <div className="bar"><span style={{ width: pct ? `${Math.min(100, +pct)}%` : 0 }} /></div>
+      {code && <span className="progress-basis">코드 {code.done}/{code.total}</span>}
       <span className="meta">{pct ? label : '완료율 미산정'}</span>
     </div>
   );

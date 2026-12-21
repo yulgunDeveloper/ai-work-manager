@@ -68,3 +68,9 @@ export function cycleState(text: string, line: number): string {
 export function fileNote(f: Pick<StructFile, 'label' | 'desc'>): string {
   return [f.label.trim().replace(STATE_LEAD, ''), f.desc].filter(Boolean).join(' · ');
 }
+
+/** 구조도 진행률: 완료 상자 수 ÷ 전체 상자 수. 상자가 없으면 null. */
+export function structureProgress(text: string): { done: number; total: number } | null {
+  const files = parseStructure(text).groups.flatMap((g) => g.files);
+  return files.length ? { done: files.filter((f) => f.state === 'done').length, total: files.length } : null;
+}

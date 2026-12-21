@@ -17,7 +17,7 @@ function projectRow(p: Project, today: string): GridRow | null {
   const pct = pctOf(p.completion);
   const left = p.end ? daysBetween(today, p.end) : null;
   const due = left == null ? '종료일 미정' : left < 0 ? `종료 예정 ${-left}일 지남` : left === 0 ? '오늘 종료 예정' : `D-${left}`;
-  const sub = `${md(start)} ~ ${p.end ? md(p.end) : '미정'} · ${pct == null ? '완료율 미산정' : `완료 ${pct}%`} · ${due}`;
+  const sub = `${md(start)} ~ ${p.end ? md(p.end) : '미정'} · ${pct == null ? '완료율 미산정' : `완료 ${pct}%${p.code ? '(코드 기준)' : ''}`} · ${due}`;
   return {
     id: p.id, start, end: end < start ? start : end, fill: (pct ?? 0) / 100, tone: left != null && left < 0 ? 'proj late' : 'proj',
     title: p.title, sub, tooltip: `${p.title}\n${sub}`, onOpen: () => go(`projects/${p.id}`),

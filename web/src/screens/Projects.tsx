@@ -2,6 +2,7 @@ import type { Project, RecordItem, StructureDoc, Task } from '@awm/shared';
 import { StructureSection } from './Structure.tsx';
 import { go, type Route } from '../router.ts';
 import { useApi, useApp } from '../state.tsx';
+import { invalidatePrefix } from '../query.ts';
 import { Empty, ErrorNote, PartialNote, Section, Skeleton, SourceLink, TaskCard } from '../ui.tsx';
 import { IconBack } from '../icons.tsx';
 import { Progress } from './Today.tsx';
@@ -16,7 +17,6 @@ export function Projects({ route }: { route: Route }) {
     <div className={`split${id ? ' has-detail' : ''}`}>
       <div className="list-pane page">
         <header className="page-head">
-          <button type="button" className="icon-btn back" onClick={() => go('more')} aria-label="더보기로"><IconBack /></button>
           <h1 className="grow">프로젝트</h1>
         </header>
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
@@ -25,7 +25,7 @@ export function Projects({ route }: { route: Route }) {
             {list.data.map((p) => (
               <button key={p.id} type="button" className={`row${p.id === id ? ' active' : ''}`} onClick={() => go(`projects/${p.id}`)}>
                 <div className="row-top"><span className="row-title">{p.title}</span><span className={`meta pst pst-${p.status}`}>{p.status}</span></div>
-                <Progress label={p.completion} />
+                <Progress label={p.completion} code={p.code} />
                 {p.nextGoal && <div className="row-sub">다음 목표 → {p.nextGoal}</div>}
                 {p.risk && <div className="row-sub risk">위험 · {p.risk}</div>}
               </button>
@@ -58,8 +58,8 @@ function ProjectDetail({ id }: { id: string }) {
             <div className="row-meta"><span className="meta">{p.status}</span>{p.area && <span className="meta">{p.area}</span>}
               {(p.start || p.end) && <span className="meta">{p.start ?? '?'} ~ {p.end ?? '?'}</span>}</div>
             <h2>{p.title}</h2>
-            <Progress label={p.completion} />
-            <p className="hint">완료율은 완료 건수 ÷ 취소 제외 전체 건수이며 실제 공정률과 다를 수 있습니다.</p>
+            <Progress label={p.completion} code={p.code} />
+            <p className="hint">{p.code ? '완료율은 아래 코드 구조에서 완료 파일 수 ÷ 전체 파일 수입니다. 상자를 누르면 바로 바뀝니다.' : '완료율은 완료 건수 ÷ 취소 제외 전체 건수이며 실제 공정률과 다를 수 있습니다. 코드 구조를 만들면 파일 기준으로 바뀝니다.'}</p>
           </div>
           <dl className="facts">
             {p.purpose && <div className="wide"><dt>목적</dt><dd>{p.purpose}</dd></div>}
@@ -67,7 +67,7 @@ function ProjectDetail({ id }: { id: string }) {
             {p.risk && <div className="wide"><dt>위험요소</dt><dd>{p.risk}</dd></div>}
           </dl>
           {q.partial && <PartialNote what="관련 항목을" />}
-          <StructureSection projectId={p.id} doc={p.structure} failed={failed('structure')} onSaved={q.reload} />
+          <StructureSection projectId={p.id} doc={p.structure} failed={failed('structure')} onSaved={() => { invalidatePrefix('home', 'projects'); q.reload(); }} />
           <Section title="진행 업무" count={failed('tasks') ? null : open.length}>
             {failed('tasks') ? <Empty>업무를 불러오지 못했습니다.</Empty> : open.length ? <div className="list">{open.map((t) => <TaskCard key={t.id} t={t} onOpen={() => go(`tasks/${t.id}`)} />)}</div> : <Empty>진행 중인 업무가 없습니다.</Empty>}
           </Section>

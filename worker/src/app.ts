@@ -1,7 +1,7 @@
 import { openWord } from './word.ts';
 import {
   AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, isMonth, kstDate, kstRange,
-  normalizeStatus, parseCreate, parsePatch, timelineRows, STRUCTURE_HEADING, STRUCTURE_MAX,
+  normalizeStatus, parseCreate, parsePatch, timelineRows, STRUCTURE_HEADING, STRUCTURE_MAX, structureProgress, type Project,
   type ApiErr, type Area, type HistoryEntry, type RecordKind, type Status, type Task, type TaskInput, type TaskView,
 } from '@awm/shared';
 import { AuthError, type Identity, type Verifier } from './auth.ts';
@@ -121,7 +121,7 @@ export function createApp(deps: Deps) {
     if (tasks.status === 'rejected') throw tasks.reason; // core data: fail loudly, never show zeros
     const data = buildHome(
       tasks.value.tasks,
-      projects.status === 'fulfilled' ? projects.value.pages.map(toProject) : [],
+      projects.status === 'fulfilled' ? await withCode(projects.value.pages.map(toProject).filter((p) => p.status !== '종료')) : [],
       journals.status === 'fulfilled' ? journals.value.results.map((p) => toRecord(p, 'journal')) : [],
       today,
     );
@@ -310,7 +310,7 @@ export function createApp(deps: Deps) {
     const r = await deps.notion.query(deps.ds.projects, {
       filter: and(areaFilter(PROJECT.area, area)), page_size: 50, start_cursor: url.searchParams.get('cursor') || undefined,
     });
-    return { data: r.results.map(toProject), nextCursor: r.has_more ? r.next_cursor : null };
+    return { data: await withCode(r.results.map(toProject)), nextCursor: r.has_more ? r.next_cursor : null };
   }
 
   async function projectDetail(id: string) {
@@ -331,7 +331,7 @@ export function createApp(deps: Deps) {
     };
     return {
       data: {
-        ...toProject(page),
+        ...(body.status === 'fulfilled' ? codeCompletion(toProject(page), findStructure(body.value.blocks).text) : toProject(page)),
         tasks: pick(tasks, 'tasks', (p) => toTask(p, today)),
         journals: pick(journals, 'journals', (p) => toRecord(p, 'journal')),
         decisions: pick(decisions, 'decisions', (p) => toRecord(p, 'decision')),
@@ -342,6 +342,17 @@ export function createApp(deps: Deps) {
     };
   }
 
+  /** 코드 구조가 있으면 완료율을 완료 파일 ÷ 전체 파일로 바꾼다. */
+  function codeCompletion(p: Project, text: string): Project {
+    const code = structureProgress(text);
+    return code ? { ...p, code, completion: `${Math.round((code.done / code.total) * 100)}%` } : p;
+  }
+  /** 목록용: 프로젝트마다 본문 첫 100블록을 함께 읽는다. 본문을 못 읽으면 Notion 완료율을 그대로 쓴다. */
+  async function withCode(projects: Project[]): Promise<Project[]> {
+    return Promise.all(projects.map(async (p) => {
+      try { return codeCompletion(p, findStructure((await allBlocks(p.id, 1)).blocks).text); } catch { return p; }
+    }));
+  }
   /** 프로젝트 본문의 '코드 구조' 제목 바로 아래 코드 블록에 구조도 글을 둔다. */
   function findStructure(blocks: NotionBlock[]) {
     const at = blocks.findIndex((b) => b.type.startsWith('heading_') && blockText(b).trim() === STRUCTURE_HEADING);

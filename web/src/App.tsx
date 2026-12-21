@@ -5,7 +5,7 @@ import { purgeLegacy } from './persist.ts';
 import { clearQueries, fetchQuery } from './query.ts';
 import { go, useRoute, type Route } from './router.ts';
 import { AppProvider, HOME_KEY, useApp } from './state.tsx';
-import { IconCalendar, IconMore, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
+import { IconCalendar, IconMore, IconProjects, IconRecords, IconRefresh, IconTasks, IconToday } from './icons.tsx';
 import { Login } from './screens/Login.tsx';
 import { Today } from './screens/Today.tsx';
 import { Tasks } from './screens/Tasks.tsx';
@@ -69,6 +69,7 @@ export function App() {
 
 const NAV = [
   { tab: 'today', label: '오늘', Icon: IconToday },
+  { tab: 'projects', label: '프로젝트', Icon: IconProjects },
   { tab: 'tasks', label: '업무 목록', Icon: IconTasks },
   { tab: 'month', label: '월간', Icon: IconCalendar },
   { tab: 'records', label: '기록', Icon: IconRecords },
@@ -80,8 +81,7 @@ function Shell() {
   const { area, setArea, refresh } = useApp();
   useEffect(() => { if (!location.hash) go('today', true); }, []);
   useEffect(() => { document.querySelector('main')?.scrollTo?.(0, 0); }, [route.tab]);
-  // 프로젝트 moved under 더보기 (DEV-02): highlight 더보기 while on it.
-  const current = route.tab === 'projects' ? 'more' : route.tab;
+  const current = route.tab;
 
   return (
     <div className="shell">

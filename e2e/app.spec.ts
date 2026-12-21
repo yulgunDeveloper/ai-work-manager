@@ -255,14 +255,16 @@ test('TC-15 edit conflict shows my value and the latest value, overwrites nothin
 
 test('TC-03/04 DEV-02/03 four-item menu, old links redirect, status filters wrap with counts', async ({ page }) => {
   await login(page);
-  await expect(page.locator('.nav a:not(.brand)')).toHaveText(['오늘', '업무 목록', '월간', '기록', '더보기']);
+  await expect(page.locator('.nav a:not(.brand)')).toHaveText(['오늘', '프로젝트', '업무 목록', '월간', '기록', '더보기']);
   await page.goto('#/meetings');
   await expect(page).toHaveURL(/#\/records\/meetings$/);
   await expect(page.getByRole('tab', { name: '회의록' })).toHaveAttribute('aria-selected', 'true');
-  await page.locator('.nav a', { hasText: '더보기' }).click();
-  await page.getByRole('button', { name: /프로젝트/ }).click();
+  // 프로젝트는 오늘 바로 아래 메뉴(더보기에서는 뺐다)
+  await page.locator('.nav a', { hasText: '프로젝트' }).click();
   await expect(page.getByRole('heading', { name: '프로젝트', level: 1 })).toBeVisible();
-  await expect(page.locator('.nav a.on')).toHaveText('더보기');
+  await expect(page.locator('.nav a.on')).toHaveText('프로젝트');
+  await page.locator('.nav a', { hasText: '더보기' }).click();
+  await expect(page.getByRole('button', { name: /프로젝트/ })).toHaveCount(0);
 
   await page.locator('.nav a', { hasText: '업무' }).click();
   const filters = page.locator('.filters[aria-label="상태 필터"] .filter');
@@ -279,7 +281,7 @@ test('TC-03/04 DEV-02/03 four-item menu, old links redirect, status filters wrap
 
 test('TC-21 no horizontal overflow and deep links survive a reload', async ({ page }) => {
   await login(page);
-  for (const tab of ['오늘', '업무', '월간', '기록', '더보기']) {
+  for (const tab of ['오늘', '프로젝트', '업무', '월간', '기록', '더보기']) {
     await page.locator('.nav a', { hasText: tab }).click();
     await page.waitForLoadState('networkidle');
     await noHorizontalOverflow(page);
@@ -356,7 +358,7 @@ test('월간 업무 기록: stats, project deadlines, task bars, month moves, de
   await expect(page.locator('.month-stats .tile-l')).toHaveText(['완료한 업무', '진행·남은 업무', '완료율', '평균 걸린 날']);
   await expect(page.locator('.month-stats .tile', { hasText: '완료한 업무' }).locator('.tile-n')).toHaveText(/^[1-9]\d*$/);
   const proj = page.locator('.tl[aria-label="프로젝트 기한"] .tl-row', { hasText: 'API 구조 개선' });
-  await expect(proj).toContainText('완료 40%');
+  await expect(proj).toContainText(/완료 \d+%\(코드 기준\)/); // 코드 구조가 있는 프로젝트는 파일 기준
   await expect(proj.locator('.tl-solid')).toBeVisible();
   await expect(page.getByText('기간이 없는 프로젝트: 관리비 집행 점검')).toBeVisible();
   const today = await kstToday(page);

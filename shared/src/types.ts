@@ -86,8 +86,10 @@ export interface Project {
   purpose: string; risk: string; nextGoal: string;
   start: string | null; end: string | null;
   taskIds: string[]; journalIds: string[]; decisionIds: string[];
-  /** Notion 완료율 수식 결과(완료 ÷ 취소 제외 전체). 분모 0이면 '미산정' */
+  /** 화면에 쓰는 완료율. 코드 구조가 있으면 완료 파일 ÷ 전체 파일, 없으면 Notion 완료율 수식(완료 업무 ÷ 취소 제외 전체). 분모 0이면 '미산정' */
   completion: string;
+  /** 완료율을 코드 구조로 계산했으면 그 개수 */
+  code?: { done: number; total: number } | null;
   url: string;
 }
 

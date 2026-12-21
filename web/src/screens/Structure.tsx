@@ -45,7 +45,7 @@ export function StructureSection({ projectId, doc, failed, onSaved }: {
     const before = cur;
     setCur({ ...cur, text: cycleState(cur.text, f.line) }); // 먼저 바꿔 보여 주고, 실패하면 되돌린다
     setSaving(true); setError(null);
-    try { await send(cycleState(before.text, f.line)); }
+    try { await send(cycleState(before.text, f.line)); onSaved(); }
     catch (e) { setCur(before); fail(e); } finally { setSaving(false); }
   }
 

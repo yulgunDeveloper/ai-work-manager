@@ -199,7 +199,9 @@ describe('access restriction', () => {
     const { p1 } = await seedDemo(notion, '2026-12-14');
     const res = (await call('GET', `/api/projects/${p1.id}`)).json.data;
     expect(res.title).toBe('API 구조 개선');
-    expect(res.completion).toBe('40%');
+    // 코드 구조가 있으면 완료율은 파일 기준(13개 중 완료 6개), 없으면 Notion 완료율 수식
+    expect(res.completion).toBe('46%');
+    expect(res.code).toEqual({ done: 6, total: 13 });
     expect(res.tasks.length).toBe(2);
     expect(res.journals.length).toBe(6);
     expect(res.knowledge).toBeUndefined();
@@ -222,10 +224,20 @@ describe('프로젝트 코드 구조도', () => {
     expect(made.status).toBe(200);
     expect(made.json.data.structure.text).toBe('# app\n## 화면\nmain.ts | 완료 | 시작');
     expect(made.json.data.title).toBe('관리비 집행 점검');
+    expect(made.json.data).toMatchObject({ completion: '100%', code: { done: 1, total: 1 } });
+    const fromNotion = (await call('GET', `/api/projects/${p1.id}`)).json.data;
+    expect(fromNotion.completion).toBe('46%');
 
     const blocksBefore = (await notion.listBlocks(p2.id)).results.length;
     const edited = await call('PATCH', `/api/projects/${p2.id}`, { structure: '# app\nmain.ts | 지금', version: made.json.data.structure.version });
     expect(edited.status).toBe(200);
+    expect(edited.json.data.completion).toBe('0%');
+    // 첫 화면과 프로젝트 목록도 같은 완료율, 구조도가 없던 프로젝트는 Notion 수식 그대로
+    const homeProj = (await call('GET', '/api/home')).json.data.projects;
+    expect(homeProj.find((p: any) => p.id === p2.id)).toMatchObject({ completion: '0%', code: { done: 0, total: 1 } });
+    expect(homeProj.find((p: any) => p.id === p1.id)).toMatchObject({ completion: '46%' });
+    const list = (await call('GET', '/api/projects')).json.data;
+    expect(list.find((p: any) => p.id === p1.id).completion).toBe('46%');
     expect((await notion.listBlocks(p2.id)).results.length).toBe(blocksBefore);
 
     const stale = await call('PATCH', `/api/projects/${p2.id}`, { structure: 'x', version: made.json.data.structure.version });

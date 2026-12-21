@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cycleState, fileNote, parseStructure, structState } from '../src/structure.ts';
+import { cycleState, fileNote, parseStructure, structState, structureProgress } from '../src/structure.ts';
 
 describe('코드 구조도 글 읽기', () => {
   it('reads root, groups and file boxes with their state', () => {
@@ -31,6 +31,11 @@ describe('코드 구조도 글 읽기', () => {
     const f = parseStructure('a | 7단계 | 답변\nb | 완료 · Qwen\nc | 지금\nd').groups[0].files;
     expect(f.map((x) => x.state)).toEqual(['later', 'done', 'now', 'later']);
     expect(f.map(fileNote)).toEqual(['7단계 · 답변', 'Qwen', '', '']);
+  });
+  it('progress counts finished boxes over all boxes; none → null', () => {
+    expect(structureProgress('# a\n## g\nx | 완료\ny | 진행중\nz')).toEqual({ done: 1, total: 3 });
+    expect(structureProgress('# only root\n## empty group')).toBeNull();
+    expect(structureProgress('')).toBeNull();
   });
   it('classifies states', () => {
     expect(['완료', '지금', '진행', '7단계', '', '미완료'].map(structState)).toEqual(['done', 'now', 'now', 'later', 'later', 'later']);

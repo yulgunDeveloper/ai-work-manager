@@ -1,9 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { AREAS, type Area } from '@awm/shared';
 import { lastSuccess, requestCount } from '../api.ts';
-import { go } from '../router.ts';
 import { useApp } from '../state.tsx';
-import { IconCalendar, IconProjects } from '../icons.tsx';
+import { IconCalendar } from '../icons.tsx';
 import { greetingName, saveGreeting } from './displayName.ts';
 import { useUnsaved } from './useUnsaved.ts';
 import './More.css';
@@ -61,10 +60,6 @@ export function More() {
         </form>
       </section>
       <section className="more-box" aria-label="바로가기 및 연결">
-        <button type="button" className="more-line more-project" onClick={() => go('projects')}>
-          <IconProjects size={19} /><strong className="more-grow">프로젝트</strong>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 3 5 5-5 5" stroke="currentColor" strokeWidth="1.5"/></svg>
-        </button>
         <div className="more-line">
           <IconCalendar size={19} />
           <div className="more-grow"><strong>Google Calendar</strong>
