@@ -389,6 +389,9 @@ test('첫 화면에는 최근 기록이 없고, 기록 페이지 맨 앞 탭이 
   await login(page, '#/today');
   await expect(page.locator('#s-proj')).toBeVisible();
   await expect(page.getByRole('heading', { name: '최근 기록' })).toHaveCount(0);
+  // 업무 줄 맨 앞에 프로젝트 이름표(버튼 아님)
+  await expect(page.locator('#s-focus, #s-next').locator('xpath=ancestor::section').locator('.proj-tag', { hasText: 'API 구조 개선' }).first()).toBeVisible();
+  await expect(page.locator('.mini-list .proj-tag button, button.proj-tag')).toHaveCount(0);
   // 진행 중인 프로젝트는 오늘 일정 바로 아래(같은 칸)
   const below = await page.evaluate(() => {
     const next = document.querySelector('#s-cal')!.closest('section')!.getBoundingClientRect();
@@ -404,4 +407,45 @@ test('첫 화면에는 최근 기록이 없고, 기록 페이지 맨 앞 탭이 
   await expect(page).toHaveURL(/#\/records\/recent\/[0-9a-f-]+$/);
   await expect(page.locator('.detail-pane h2, .detail-pane .paperEditor').first()).toBeVisible();
   await noHorizontalOverflow(page);
+});
+
+test('프로젝트 코드 구조도: 보기, 편집 미리보기, 저장', async ({ page }, info) => {
+  await login(page, '#/projects');
+  await page.locator('.list-pane .row', { hasText: 'API 구조 개선' }).click();
+  const tree = page.locator('figure.struct');
+  await expect(tree.locator('.struct-root')).toHaveText('ai-agent-lab');
+  await expect(tree.locator('.struct-head')).toHaveText(['공통 기반', '문서 준비', '답변 기능']);
+  await expect(tree.locator('.struct-file.st-now')).toContainText('retriever.py');
+  await expect(tree.locator('.struct-legend')).toHaveText('완료진행중대기');
+  // 상자 글자는 색과 같은 세 단어 중 하나로 시작한다
+  for (const [cls, word] of [['st-done', '완료'], ['st-now', '진행중'], ['st-later', '대기']])
+    for (const t of await tree.locator(`.struct-file.${cls} span`).allTextContents()) expect(t.startsWith(word)).toBe(true);
+  await expect(tree.getByRole('button', { name: /^rag\.py/ })).toHaveText('rag.py대기 · 7단계 · 답변 생성');
+  await noHorizontalOverflow(page);
+
+  // 상자를 누르면 대기 → 진행 중 → 완료 → 대기, 누를 때마다 저장된다.
+  const agent = tree.getByRole('button', { name: /^agent\.py/ });
+  await expect(agent).toHaveClass(/st-later/);
+  await agent.click();
+  await expect(agent).toHaveClass(/st-now/);
+  await expect(agent).toHaveText('agent.py진행중 · 11단계 · 전체 지휘');
+  await expect(agent).not.toHaveAttribute('aria-busy');
+  await agent.click();
+  await expect(agent).toHaveClass(/st-done/);
+  await expect(agent).not.toHaveAttribute('aria-busy');
+  await page.reload();
+  await expect(page.locator('figure.struct').getByRole('button', { name: /^agent\.py/ })).toHaveClass(/st-done/);
+  await page.locator('figure.struct').getByRole('button', { name: /^agent\.py/ }).click();
+  await expect(page.locator('figure.struct').getByRole('button', { name: /^agent\.py/ })).toHaveClass(/st-later/);
+  await expect(page.locator('figure.struct').getByRole('button', { name: /^agent\.py/ })).not.toHaveAttribute('aria-busy');
+
+  await page.locator('#s-structure').locator('..').getByRole('button', { name: '편집' }).click();
+  const name = `e2e-${info.project.name}.py`;
+  const box = page.getByLabel('구조도 글');
+  await box.fill((await box.inputValue()) + `\n${name} | 완료 | 확인용`);
+  await expect(tree.locator('.struct-file', { hasText: name })).toHaveClass(/st-done/);
+  await page.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(box).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('figure.struct .struct-file', { hasText: name })).toBeVisible();
 });

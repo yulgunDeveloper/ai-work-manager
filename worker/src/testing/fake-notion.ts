@@ -23,7 +23,7 @@ export class FakeNotion implements NotionClient {
   failNext(method: string, status: number, code = 'rate_limited', times = 1) {
     for (let i = 0; i < times; i++) this.failures.push({ method, error: new UpstreamError(status, code, status === 429 ? 1 : undefined) });
   }
-  get writes() { return this.calls.filter((c) => ['createPage', 'trashPage', 'updatePage', 'appendBlocks'].includes(c.method)); }
+  get writes() { return this.calls.filter((c) => ['createPage', 'trashPage', 'updatePage', 'appendBlocks', 'editText'].includes(c.method)); }
   allPages(ds: string) { return [...this.pages.values()].filter((s) => s.ds === ds).map((s) => s.page); }
 
   private hit(method: string, target: string) {
@@ -167,6 +167,19 @@ export class FakeNotion implements NotionClient {
     if (after && at < 0) throw new UpstreamError(400, 'validation_error');
     if (at >= 0) s.blocks.splice(at + 1, 0, ...blocks); else s.blocks.push(...blocks);
     this.touch(s);
+  }
+
+  async editText(id: string, type: string, runs: any[]): Promise<void> {
+    this.hit('editText', id);
+    for (const s of this.pages.values()) {
+      const b = s.blocks.find((x) => x.id === id);
+      if (!b) continue;
+      if (b.type !== type) throw new UpstreamError(400, 'validation_error');
+      b[type] = { ...b[type], rich_text: runs.map((t: any) => ({ ...t, plain_text: t.text?.content ?? '' })) };
+      this.touch(s);
+      return;
+    }
+    throw new UpstreamError(404, 'object_not_found');
   }
 
   private toBlock(c: any): NotionBlock {

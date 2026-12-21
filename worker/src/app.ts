@@ -1,7 +1,7 @@
 import { openWord } from './word.ts';
 import {
   AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, isMonth, kstDate, kstRange,
-  normalizeStatus, parseCreate, parsePatch, timelineRows,
+  normalizeStatus, parseCreate, parsePatch, timelineRows, STRUCTURE_HEADING, STRUCTURE_MAX,
   type ApiErr, type Area, type HistoryEntry, type RecordKind, type Status, type Task, type TaskInput, type TaskView,
 } from '@awm/shared';
 import { AuthError, type Identity, type Verifier } from './auth.ts';
@@ -317,10 +317,11 @@ export function createApp(deps: Deps) {
     const page = await pageIn(id, deps.ds.projects);
     const today = kstDate(now());
     const rel = (prop: string) => ({ filter: { property: prop, relation: { contains: page.id } } });
-    const [tasks, journals, decisions] = await Promise.allSettled([
+    const [tasks, journals, decisions, body] = await Promise.allSettled([
       queryAll(deps.ds.tasks, rel(TASK.project)),
       queryAll(deps.ds.journal, rel(RECORDS.journal.project)),
       queryAll(deps.ds.decision, rel(RECORDS.decision.project)),
+      allBlocks(page.id, 1),
     ]);
     const failed: string[] = [];
     const pick = <T,>(r: PromiseSettledResult<{ pages: NotionPage[]; complete: boolean }>, name: string, map: (p: NotionPage) => T): T[] => {
@@ -334,10 +335,43 @@ export function createApp(deps: Deps) {
         tasks: pick(tasks, 'tasks', (p) => toTask(p, today)),
         journals: pick(journals, 'journals', (p) => toRecord(p, 'journal')),
         decisions: pick(decisions, 'decisions', (p) => toRecord(p, 'decision')),
+        structure: body.status === 'fulfilled' ? await structureDoc(findStructure(body.value.blocks).text) : (failed.push('structure'), null),
         failed,
       },
       partial: failed.length > 0,
     };
+  }
+
+  /** 프로젝트 본문의 '코드 구조' 제목 바로 아래 코드 블록에 구조도 글을 둔다. */
+  function findStructure(blocks: NotionBlock[]) {
+    const at = blocks.findIndex((b) => b.type.startsWith('heading_') && blockText(b).trim() === STRUCTURE_HEADING);
+    const heading = at >= 0 ? blocks[at] : null;
+    const code = heading && blocks[at + 1]?.type === 'code' ? blocks[at + 1] : null;
+    return { heading, code, text: code ? blockText(code) : '' };
+  }
+  async function structureDoc(text: string) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return { text, version: Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('').slice(0, 32) };
+  }
+  async function saveStructure(id: string, input: unknown) {
+    const a = input as Record<string, unknown> | null;
+    if (!a || typeof a.structure !== 'string' || typeof a.version !== 'string') throw new HttpError(400, 'INVALID', '구조도 내용을 확인하세요.');
+    const text = a.structure.replace(/\r\n/g, '\n').trimEnd();
+    if (text.length > STRUCTURE_MAX) throw new HttpError(400, 'INVALID', `구조도는 ${STRUCTURE_MAX}자까지 저장할 수 있습니다.`);
+    const page = await pageIn(id, deps.ds.projects);
+    const { blocks } = await allBlocks(page.id, 3);
+    const found = findStructure(blocks);
+    if (a.version !== (await structureDoc(found.text)).version) throw new HttpError(409, 'CONFLICT', '다른 곳에서 구조도가 바뀌었습니다. 입력을 복사한 뒤 다시 열어 주세요.');
+    const runs = (text.match(/[\s\S]{1,1900}/gu) ?? []).map((content) => ({ type: 'text', text: { content } }));
+    const code = { object: 'block', type: 'code', code: { language: 'plain text', rich_text: runs } };
+    if (found.code) {
+      if (!deps.notion.editText) throw new HttpError(502, 'UPSTREAM', '구조도를 저장하지 못했습니다.');
+      await deps.notion.editText(found.code.id, 'code', runs);
+    } else if (found.heading) await deps.notion.appendBlocks(page.id, [code], found.heading.id);
+    else await deps.notion.appendBlocks(page.id, [{ object: 'block', type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: STRUCTURE_HEADING } }] } }, code]);
+    const out = await projectDetail(id);
+    if (out.data.structure?.text !== text) throw new HttpError(502, 'UPSTREAM', '구조도 저장 결과를 확인하지 못했습니다.');
+    return out;
   }
 
   async function searchRecords(body: any) {
@@ -659,6 +693,7 @@ export function createApp(deps: Deps) {
         case 'PATCH tasks/:id': out = await patchTask(path[1], body); break;
         case 'GET projects': out = await listProjects(url); break;
         case 'GET projects/:id': out = await projectDetail(path[1]); break;
+        case 'PATCH projects/:id': out = await saveStructure(path[1], body); break;
         case 'POST records/:id': if (path[1] !== 'search' || path.length > 2) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
           out = await searchRecords(body); break;
         case 'DELETE records/:id':

@@ -30,6 +30,11 @@ export function Today() {
   const UPCOMING_MAX = 8;
   const projects = h ? h.projects.filter((p) => !area || p.area === area) : [];
   const openTask = (id: string) => go(`tasks/${id}`);
+  const projectName = new Map((h?.projects ?? []).map((p) => [p.id, p.title]));
+  const tag = (t: Task) => {
+    const id = t.projectIds.find((x) => projectName.has(x));
+    return id ? <span className={`proj-tag pt-${tagColor(id)}`} title={projectName.get(id)}>{projectName.get(id)}</span> : null;
+  };
   const waitingCount = h ? tasks.filter(t => t.status === 'WAITING').length : undefined;
 
   return (
@@ -65,7 +70,8 @@ export function Today() {
             action={attention.length > 0 && <button type="button" className="link" onClick={() => go('tasks?view=attention')}>목록으로</button>}>
             {!h && home.loading ? <Skeleton rows={2} /> : h && (attention.length
               ? <ul className="mini-list">{attention.map((t) => (
-                <li key={t.id}><button type="button" onClick={() => openTask(t.id)}>
+                <li key={t.id}><button type="button" className={tag(t) ? 'tagged' : undefined} onClick={() => openTask(t.id)}>
+                  {tag(t)}
                   <span className="mini-title">{t.important && <span className="imp-mini" aria-label="중요">★</span>}{t.title}</span>
                   {(() => { const l = dueLabel(t.due, today) ?? followUpLabel(t.followUp, today); return l && <span className={`mini-when ${l.tone}`}>{l.text}</span>; })()}
                 </button></li>
@@ -76,7 +82,8 @@ export function Today() {
             action={upcoming.length > UPCOMING_MAX && <button type="button" className="link" onClick={() => go('tasks')}>전체 보기</button>}>
             {!h && home.loading ? <Skeleton rows={2} /> : h && (upcoming.length
               ? <ul className="mini-list">{upcoming.slice(0, UPCOMING_MAX).map((t) => (
-                <li key={t.id}><button type="button" onClick={() => openTask(t.id)}>
+                <li key={t.id}><button type="button" className={tag(t) ? 'tagged' : undefined} onClick={() => openTask(t.id)}>
+                  {tag(t)}
                   <span className="mini-title">{t.important && <span className="imp-mini" aria-label="중요">★</span>}{t.title}</span>
                   <span className="mini-when">{t.due ? `${md(t.due)} 마감` : t.followUp ? `${md(t.followUp)} 확인` : STATUS_LABEL[t.status]}</span>
                 </button></li>
@@ -149,4 +156,11 @@ function CalendarCard({ q }: { q: Loaded<CalendarEvent[]> }) {
         ) : <Empty>오늘 일정이 없습니다.</Empty>}
     </Section>
   );
+}
+
+/** 프로젝트마다 늘 같은 색: id로 다섯 색 중 하나를 고른다. */
+export function tagColor(id: string) {
+  let n = 0;
+  for (const c of id) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+  return n % 5;
 }

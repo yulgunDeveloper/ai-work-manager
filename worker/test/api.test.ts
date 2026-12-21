@@ -208,6 +208,36 @@ describe('access restriction', () => {
   });
 });
 
+describe('프로젝트 코드 구조도', () => {
+  it('reads the text under the 코드 구조 heading, creates it when missing, edits it in place, and refuses stale saves', async () => {
+    const { call, notion } = setup();
+    const { seedDemo } = await import('../src/testing/seed.ts');
+    const { p1, p2 } = await seedDemo(notion, '2026-12-14');
+    const one = (await call('GET', `/api/projects/${p1.id}`)).json.data.structure;
+    expect(one.text).toContain('retriever.py | 지금 | 저장과 검색');
+
+    const empty = (await call('GET', `/api/projects/${p2.id}`)).json.data.structure;
+    expect(empty.text).toBe('');
+    const made = await call('PATCH', `/api/projects/${p2.id}`, { structure: '# app\r\n## 화면\r\nmain.ts | 완료 | 시작\n\n', version: empty.version });
+    expect(made.status).toBe(200);
+    expect(made.json.data.structure.text).toBe('# app\n## 화면\nmain.ts | 완료 | 시작');
+    expect(made.json.data.title).toBe('관리비 집행 점검');
+
+    const blocksBefore = (await notion.listBlocks(p2.id)).results.length;
+    const edited = await call('PATCH', `/api/projects/${p2.id}`, { structure: '# app\nmain.ts | 지금', version: made.json.data.structure.version });
+    expect(edited.status).toBe(200);
+    expect((await notion.listBlocks(p2.id)).results.length).toBe(blocksBefore);
+
+    const stale = await call('PATCH', `/api/projects/${p2.id}`, { structure: 'x', version: made.json.data.structure.version });
+    expect(stale.status).toBe(409);
+    expect((await call('GET', `/api/projects/${p2.id}`)).json.data.structure.text).toBe('# app\nmain.ts | 지금');
+
+    expect((await call('PATCH', `/api/projects/${p2.id}`, { structure: 'x'.repeat(8001), version: edited.json.data.structure.version })).status).toBe(400);
+    const task = (await call('POST', '/api/tasks', { ...A, key: key() })).json.data.task;
+    expect((await call('PATCH', `/api/projects/${task.id}`, { structure: 'x', version: '' })).status).toBe(404);
+  });
+});
+
 it('rejects stale deletion and removes confirmed task from home and detail', async () => {
   const { call } = setup();
   const task = (await call('POST', '/api/tasks', { ...A, key: key(), due: '2026-12-14' })).json.data.task;

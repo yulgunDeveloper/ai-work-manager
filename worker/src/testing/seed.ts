@@ -69,6 +69,16 @@ export async function seedDemo(n: FakeNotion, today = kstDate()) {
     [PROJECT.nextGoal]: r('구조 분석 결과 공유'), [PROJECT.start]: d(addDays(today, -20)), [PROJECT.end]: d(addDays(today, 40)),
     [PROJECT.completion]: { formula: { type: 'number', number: 0.4 } },
   });
+  await n.appendBlocks(p1.id, [
+    { type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: '코드 구조' } }] } },
+    { type: 'code', code: { language: 'plain text', rich_text: [{ type: 'text', text: { content: [
+      '# ai-agent-lab', '## 공통 기반', 'main.py | 완료 | 실행', 'config.py | 완료 | 환경 설정', 'llm.py | 완료 | Qwen 호출',
+      '## 문서 준비', 'document_loader.py | 완료 | PDF 읽기', 'chunker.py | 완료 | 문서 자르기', 'embedding.py | 완료 | 글을 벡터로',
+      'retriever.py | 지금 | 저장과 검색', 'ingest.py | 다음 | 한 번에 실행',
+      '## 답변 기능', 'rag.py | 7단계 | 답변 생성', 'guardrails.py | 8단계 | 질문 제한', 'memory.py | 9단계 | 문맥 유지',
+      'router.py | 10단계 | 의도 파악', 'agent.py | 11단계 | 전체 지휘',
+    ].join('\n') } }] } },
+  ]);
   const p2 = await n.createPage(DS.projects, {
     [PROJECT.title]: t('관리비 집행 점검'), [PROJECT.area]: sel('입대의'), [PROJECT.status]: st('진행'),
     [PROJECT.purpose]: r('분기 관리비 집행 내역 검토'), [PROJECT.nextGoal]: r('견적 비교표 완성'),

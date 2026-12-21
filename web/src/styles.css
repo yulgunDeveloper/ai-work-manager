@@ -283,6 +283,15 @@ form.panel { display: flex; flex-direction: column; gap: 14px; }
 .mini-when { flex: none; font-size: var(--fs-xs); font-weight: 550; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .mini-when.warn { color: var(--warn); } .mini-when.danger { color: var(--danger); } .mini-when.info { color: var(--info); }
 .mini-list button:hover { background: var(--surface-2); }
+.proj-tag { flex: none; max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 9px; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; line-height: 1.4; }
+.pt-0 { background: var(--accent-soft); color: var(--accent); } .pt-1 { background: var(--ok-soft); color: var(--ok); } .pt-2 { background: var(--warn-soft); color: var(--warn); }
+.pt-3 { background: var(--info-soft); color: var(--info); } .pt-4 { background: var(--imp-soft); color: var(--imp); }
+@media (max-width: 600px) {
+  .mini-list button.tagged { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 12px; row-gap: 4px; }
+  .mini-list button.tagged .proj-tag { grid-area: 1 / 1; justify-self: start; max-width: 100%; }
+  .mini-list button.tagged .mini-title { grid-area: 2 / 1; }
+  .mini-list button.tagged .mini-when { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+}
 
 /* ---------- 업무 월간 타임라인: 날짜가 가로축, 업무마다 막대 하나 ---------- */
 .split-wide.has-detail { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
@@ -384,3 +393,42 @@ form.panel { display: flex; flex-direction: column; gap: 14px; }
 .paperEditor section:has(> .section-number) { display:flex; align-items:baseline; gap:5px; }
 .paperEditor section[hidden] { display:none!important; }
 .paperEditor section:has(> .section-number) > [data-block] { flex:1; min-width:0; }
+
+/* 코드 구조도 (프로젝트 상세) */
+.struct { margin: 0; padding: 16px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow-x: auto; }
+.struct-box { display: block; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--surface-2); text-align: center; font-size: var(--fs-sm); }
+.struct-root { display: flex; justify-content: center; }
+.struct-root .struct-box { min-width: 140px; font-weight: 600; }
+.struct-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; position: relative; }
+.struct-groups.has-root { margin-top: 28px; padding-top: 0; }
+.struct-groups.has-root::before { content: ""; position: absolute; top: -14px; left: 12%; right: 12%; border-top: 1px solid var(--line-2); }
+.struct-root { position: relative; }
+.struct-groups.has-root + .struct-legend { margin-top: 14px; }
+.struct-group { position: relative; min-width: 0; }
+.struct-groups.has-root .struct-group::before { content: ""; position: absolute; top: -14px; left: 50%; height: 14px; border-left: 1px solid var(--line-2); }
+.struct-head { font-weight: 600; }
+.struct-files { list-style: none; margin: 0; padding: 0 0 0 18px; position: relative; }
+.struct-files::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 22px; border-left: 1px solid var(--line-2); }
+.struct-files li { position: relative; margin-top: 10px; }
+.struct-file { width: 100%; min-height: var(--touch); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; overflow-wrap: anywhere; color: var(--ink); cursor: pointer; transition: transform .08s; }
+.struct-file:disabled { cursor: default; }
+.struct-file:not(:disabled):hover { filter: brightness(0.97); }
+.struct-file:not(:disabled):active { transform: scale(0.98); }
+.struct-file:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.struct-file[aria-busy] { cursor: progress; }
+.struct-files li::before { content: ""; position: absolute; left: -11px; top: 50%; width: 10px; border-top: 1px solid var(--line-2); }
+.struct-file strong { font-weight: 600; }
+.struct-file span { font-size: var(--fs-xs); color: var(--ink-2); }
+.struct-file.st-done { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2)); }
+.struct-file.st-done strong, .struct-file.st-done span { color: var(--ok); }
+.struct-file.st-now { background: var(--warn-soft); border: 2px solid var(--warn); }
+.struct-file.st-now strong, .struct-file.st-now span { color: var(--warn); }
+.struct-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 16px; margin-top: 14px; font-size: var(--fs-xs); color: var(--ink-2); }
+.struct-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.struct-legend i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line-2); background: var(--surface-2); }
+.struct-legend i.st-done { background: var(--ok-soft); border-color: var(--ok); }
+.struct-legend i.st-now { background: var(--warn-soft); border-color: var(--warn); }
+.struct-edit { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.struct-edit textarea { font-family: ui-monospace, Consolas, monospace; font-size: var(--fs-sm); line-height: 1.5; resize: vertical; }
+.struct-edit .hint code { font-size: var(--fs-xs); padding: 1px 4px; border-radius: 4px; background: var(--surface-2); }
+.struct-actions { display: flex; gap: 8px; }

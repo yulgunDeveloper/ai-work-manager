@@ -1,4 +1,5 @@
-import type { Project, RecordItem, Task } from '@awm/shared';
+import type { Project, RecordItem, StructureDoc, Task } from '@awm/shared';
+import { StructureSection } from './Structure.tsx';
 import { go, type Route } from '../router.ts';
 import { useApi, useApp } from '../state.tsx';
 import { Empty, ErrorNote, PartialNote, Section, Skeleton, SourceLink, TaskCard } from '../ui.tsx';
@@ -37,7 +38,7 @@ export function Projects({ route }: { route: Route }) {
   );
 }
 
-type PD = Project & { tasks: Task[]; journals: RecordItem[]; decisions: RecordItem[]; failed: string[] };
+type PD = Project & { tasks: Task[]; journals: RecordItem[]; decisions: RecordItem[]; structure: StructureDoc | null; failed: string[] };
 
 function ProjectDetail({ id }: { id: string }) {
   const q = useApi<PD>(`projects/${id}`);
@@ -66,6 +67,7 @@ function ProjectDetail({ id }: { id: string }) {
             {p.risk && <div className="wide"><dt>위험요소</dt><dd>{p.risk}</dd></div>}
           </dl>
           {q.partial && <PartialNote what="관련 항목을" />}
+          <StructureSection projectId={p.id} doc={p.structure} failed={failed('structure')} onSaved={q.reload} />
           <Section title="진행 업무" count={failed('tasks') ? null : open.length}>
             {failed('tasks') ? <Empty>업무를 불러오지 못했습니다.</Empty> : open.length ? <div className="list">{open.map((t) => <TaskCard key={t.id} t={t} onOpen={() => go(`tasks/${t.id}`)} />)}</div> : <Empty>진행 중인 업무가 없습니다.</Empty>}
           </Section>
