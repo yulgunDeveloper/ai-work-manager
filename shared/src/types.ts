@@ -127,6 +127,8 @@ export interface TaskInput {
   title?: string; area?: Area; status?: Status; priority?: Priority; important?: boolean;
   requester?: string; assignee?: string; doneCriteria?: string; nextAction?: string; waitReason?: string;
   due?: string | null; followUp?: string | null; requestedOn?: string | null;
+  /** 연결된 프로젝트(Notion 페이지 ID). 빈 배열이면 연결을 모두 끊는다. */
+  projectIds?: string[];
 }
 export interface CreateTaskBody extends TaskInput { key: string; title: string; area: Area }
 export interface PatchTaskBody { version: string; reason: string; changes: TaskInput }

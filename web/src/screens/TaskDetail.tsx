@@ -1,7 +1,7 @@
 import { confirmLeave, useUnsaved } from './useUnsaved.ts';
 import { useState, type FormEvent } from 'react';
 import {
-  PRIORITIES, PRIORITY_LABEL, STATUSES, STATUS_LABEL, formatKst, historyReason, isMajorHistory, isOpen, needsReason,
+  PRIORITIES, PRIORITY_LABEL, sameIds, STATUSES, STATUS_LABEL, formatKst, historyReason, isMajorHistory, isOpen, needsReason,
   type HistoryEntry, type Task, type TaskDetail as TD, type TaskInput,
 } from '@awm/shared';
 import { api, ApiError } from '../api.ts';
@@ -9,13 +9,15 @@ import { go } from '../router.ts';
 import { taskDeleted, taskSaved, useApi, useApp, useHome } from '../state.tsx';
 import { ErrorNote, ImportantBadge, PriorityTag, Skeleton, SourceLink, StatusPill, dueLabel, followUpLabel, legacyNote } from '../ui.tsx';
 import { IconBack, IconCheck } from '../icons.tsx';
+import { ProjectPicker, TaskProjects } from './ProjectPicker.tsx';
 
 type Field = keyof TaskInput;
 const LABEL: Record<Field, string> = {
   title: '업무명', area: '영역', status: '상태', priority: '우선순위', important: '중요 표시', due: '마감일', followUp: '확인 예정일',
-  requestedOn: '요청일', nextAction: '다음 행동', doneCriteria: '완료 기준', requester: '요청자', assignee: '담당자', waitReason: '대기 사유',
+  requestedOn: '요청일', projectIds: '프로젝트', nextAction: '다음 행동', doneCriteria: '완료 기준', requester: '요청자', assignee: '담당자', waitReason: '대기 사유',
 };
-const show = (k: Field, v: unknown) => (v === null || v === undefined || v === '' ? '(없음)'
+const show = (k: Field, v: unknown) => (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length) ? '(없음)'
+  : Array.isArray(v) ? `${v.length}개 연결`
   : k === 'important' ? (v ? '중요' : '일반')
   : k === 'status' ? STATUS_LABEL[v as Task['status']]
   : k === 'priority' ? PRIORITY_LABEL[v as Task['priority']]
@@ -64,6 +66,7 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
               <PriorityTag p={t.priority} /><span className="dot" aria-hidden="true">·</span><StatusPill s={t.status} />
               {t.area && <span className="meta-text">· {t.area} 업무</span>}{t.ref && <span className="meta-text mono">#{t.ref}</span>}
             </div>
+            {t.projectIds.length > 0 && <div className="detail-projs"><TaskProjects ids={t.projectIds} /></div>}
             <h2 id="task-title">{t.title}</h2>
             {legacyNote(t) && <p className="hint">{legacyNote(t)} (Notion 원본 값은 바꾸지 않았습니다)</p>}
           </div>
@@ -87,9 +90,6 @@ export function TaskDetail({ id, onClose }: { id: string; onClose: () => void })
                 <Fact k="완료일" v={t.doneOn ?? ''} />
                 <Fact k="캘린더" v={t.calSync && t.calSync !== '해당 없음' ? (t.calSync === '대기' ? '반영 대기 · ChatGPT에서 ‘일정 동기화’' : t.calSync) : ''} />
               </dl>
-              {t.projectIds.length > 0 && (
-                <div className="links">{t.projectIds.map((p) => <button key={p} type="button" className="chip" onClick={() => go(`projects/${p}`)}>프로젝트 보기</button>)}</div>
-              )}
               {q.data ? <History items={q.data.history} complete={q.data.historyComplete} /> : <Skeleton rows={2} />}
             </>
           )}
@@ -211,6 +211,7 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
     for (const k of Object.keys(LABEL) as Field[]) {
       const before = (task as any)[k] ?? '';
       const after = typeof v[k] === 'string' ? v[k].trim() : v[k];
+      if (k === 'projectIds') { if (!sameIds(before, after)) out[k] = after; continue; }
       if (after !== before) out[k] = DATES.includes(k) && after === '' ? null : after;
     }
     return out as TaskInput;
@@ -230,6 +231,7 @@ function EditForm({ task, onDone, onCancel }: { task: Task; onDone: () => void; 
         <label className="field">상태<select value={v.status} onChange={set('status')}>{STATUSES.map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}</select></label>
         <label className="field">우선순위<select value={v.priority} onChange={set('priority')}>{PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}</select></label>
       </div>
+      <ProjectPicker value={v.projectIds} area={v.area} onChange={(ids) => setV((o) => ({ ...o, projectIds: ids }))} />
       <div className="field-row">
         {DATES.map((k) => <label key={k} className="field">{LABEL[k]}<input type="date" value={v[k] ?? ''} onChange={set(k)} /></label>)}
       </div>

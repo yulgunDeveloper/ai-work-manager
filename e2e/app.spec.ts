@@ -245,6 +245,38 @@ test('TC-13 DEV-08 history shows major changes once, no "사유 미입력" fille
   await expect(tl).toContainText('다음 행동');
 });
 
+test('업무 수정: 기존 프로젝트를 고르고, 새 이름을 쓰고 Enter로 프로젝트를 만들어 연결한다', async ({ page }) => {
+  const title = `프로젝트 연결 ${uniq()}`;
+  const fresh = `새 프로젝트 ${uniq()}`;
+  await login(page);
+  await createTask(page, title, '회사');
+  await expect(page.locator('.detail-projs')).toHaveCount(0); // 아직 연결 없음
+  await page.getByRole('button', { name: '수정' }).click();
+  const form = page.locator('.detail-pane form');
+  await form.locator('.proj-options').getByRole('button', { name: '+ API 구조 개선' }).click();
+  const box = form.getByLabel('프로젝트', { exact: true });
+  await box.fill(fresh);
+  await expect(form).toContainText(`Enter를 누르면 ‘${fresh}’ 프로젝트를 새로 만들어 연결합니다.`);
+  await box.press('Enter'); // 폼이 저장되지 않고 프로젝트만 만들어진다
+  await expect(form.locator('.proj-chosen')).toHaveText([/API 구조 개선/, new RegExp(fresh)]);
+  await expect(box).toHaveValue('');
+  await form.getByRole('button', { name: '저장', exact: true }).click();
+  const tags = page.locator('.detail-projs .proj-link');
+  await expect(tags).toHaveText(['API 구조 개선', fresh]);
+  await expect(page.locator('.timeline')).toContainText(`API 구조 개선, ${fresh}`);
+  // 이름표를 누르면 그 프로젝트로 가고, 거기에 이 업무가 있다
+  await tags.filter({ hasText: fresh }).click();
+  await expect(page.locator('.detail-pane')).toContainText(fresh);
+  await expect(page.locator('.detail-pane')).toContainText(title);
+  // 연결 해제
+  await page.goto(`#/tasks`);
+  await page.locator('.list-pane .row', { hasText: title }).click();
+  await page.getByRole('button', { name: '수정' }).click();
+  await form.getByRole('button', { name: `${fresh} 연결 해제` }).click();
+  await form.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(page.locator('.detail-projs .proj-link')).toHaveText(['API 구조 개선']);
+});
+
 test('TC-15 edit conflict shows my value and the latest value, overwrites nothing', async ({ page, request }) => {
   const title = `충돌 ${uniq()}`;
   await login(page);
@@ -372,7 +404,7 @@ test('월간 업무 기록: stats, project deadlines, task bars, month moves, de
   const proj = page.locator('.tl[aria-label="프로젝트 기한"] .tl-row', { hasText: 'API 구조 개선' });
   await expect(proj).toContainText(/완료 \d+%\(코드 기준\)/); // 코드 구조가 있는 프로젝트는 파일 기준
   await expect(proj.locator('.tl-solid')).toBeVisible();
-  await expect(page.getByText('기간이 없는 프로젝트: 관리비 집행 점검')).toBeVisible();
+  await expect(page.getByText(/^기간이 없는 프로젝트: .*관리비 집행 점검/)).toBeVisible();
   const today = await kstToday(page);
   await expect(page.locator('.tl-nav h2')).toHaveText(`${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`);
   const row = page.locator('.tl[aria-label="월간 업무 기간"] .tl-row', { hasText: '서버 장애 원인 보고' });

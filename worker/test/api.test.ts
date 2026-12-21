@@ -210,6 +210,46 @@ describe('access restriction', () => {
   });
 });
 
+describe('업무의 프로젝트 연결', () => {
+  it('creates a project by name (reusing an existing one with the same name) and links, relinks and unlinks tasks with readable history', async () => {
+    const { call, notion } = setup();
+    const { seedDemo } = await import('../src/testing/seed.ts');
+    const { p1 } = await seedDemo(notion, '2026-12-14');
+    const task = (await call('POST', '/api/tasks', { key: 'link-test-0001', title: '연결 시험 업무', area: '회사' })).json.data.task;
+    expect(task.projectIds).toEqual([]);
+
+    const made = await call('POST', '/api/projects', { title: '  새 프로젝트  ', area: '회사' });
+    expect(made.status).toBe(201);
+    expect(made.json.data).toMatchObject({ existing: false, project: { title: '새 프로젝트', status: '진행', area: '회사' } });
+    const again = await call('POST', '/api/projects', { title: '새 프로젝트' });
+    expect(again.status).toBe(200);
+    expect(again.json.data).toMatchObject({ existing: true, project: { id: made.json.data.project.id } });
+    const same = await call('POST', '/api/projects', { title: 'api 구조 개선' }); // 대소문자만 다른 기존 이름
+    expect(same.json.data).toMatchObject({ existing: true, project: { id: p1.id } });
+    expect((await call('POST', '/api/projects', { title: '   ' })).status).toBe(400);
+
+    const newId = made.json.data.project.id;
+    const linked = await call('PATCH', `/api/tasks/${task.id}`, { version: task.version, reason: '', changes: { projectIds: [p1.id, newId, newId.replace(/-/g, '')] } });
+    expect(linked.status).toBe(200);
+    expect(linked.json.data.changed).toEqual(['projectIds']);
+    expect(linked.json.data.task.projectIds).toHaveLength(2);
+    expect(linked.json.warning).toBeUndefined();
+    // 같은 연결을 순서만 바꿔 보내면 바뀐 것이 없다
+    const noop = await call('PATCH', `/api/tasks/${task.id}`, { version: linked.json.data.task.version, reason: '', changes: { projectIds: [newId, p1.id] } });
+    expect(noop.json.data.changed).toEqual([]);
+    // 프로젝트 상세에 이 업무가 나온다
+    expect((await call('GET', `/api/projects/${newId}`)).json.data.tasks.map((x: any) => x.id)).toContain(task.id);
+
+    const cut = await call('PATCH', `/api/tasks/${task.id}`, { version: linked.json.data.task.version, reason: '', changes: { projectIds: [] } });
+    expect(cut.json.data.task.projectIds).toEqual([]);
+    const history = (await call('GET', `/api/tasks/${task.id}`)).json.data.history;
+    const rows = history.filter((h: any) => h.field === '프로젝트');
+    expect(rows.map((h: any) => [h.from, h.to])).toEqual(expect.arrayContaining([['(없음)', 'API 구조 개선, 새 프로젝트'], ['API 구조 개선, 새 프로젝트', '(없음)']]));
+
+    expect((await call('PATCH', `/api/tasks/${task.id}`, { version: cut.json.data.task.version, reason: '', changes: { projectIds: ['not-an-id'] } })).status).toBe(400);
+  });
+});
+
 describe('프로젝트 코드 구조도', () => {
   it('reads the text under the 코드 구조 heading, creates it when missing, edits it in place, and refuses stale saves', async () => {
     const { call, notion } = setup();

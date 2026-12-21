@@ -159,7 +159,7 @@ const dt = (s: string | null | undefined) => ({ date: s ? { start: s } : null })
 export const FIELD_LABEL: Record<keyof TaskInput, string> = {
   title: TASK.title, area: TASK.area, status: TASK.status, priority: TASK.priority, important: TASK.important,
   requester: TASK.requester, assignee: TASK.assignee, doneCriteria: TASK.doneCriteria, nextAction: TASK.nextAction,
-  waitReason: TASK.waitReason, due: TASK.due, followUp: TASK.followUp, requestedOn: TASK.requestedOn,
+  waitReason: TASK.waitReason, due: TASK.due, followUp: TASK.followUp, requestedOn: TASK.requestedOn, projectIds: TASK.project,
 };
 
 export function taskProps(input: TaskInput & { doneOn?: string | null; calSync?: string; webKey?: string }): Record<string, any> {
@@ -173,6 +173,7 @@ export function taskProps(input: TaskInput & { doneOn?: string | null; calSync?:
     if (input[k] !== undefined) out[TASK[k]] = rt(input[k] as string);
   for (const k of ['due', 'followUp', 'requestedOn', 'doneOn'] as const)
     if (input[k] !== undefined) out[TASK[k]] = dt(input[k]);
+  if (input.projectIds !== undefined) out[TASK.project] = { relation: input.projectIds.map((id) => ({ id })) };
   if (input.calSync !== undefined) out[TASK.calSync] = { select: { name: input.calSync } };
   if (input.webKey !== undefined) out[TASK.webKey] = rt(input.webKey);
   return out;
@@ -181,6 +182,7 @@ export function taskProps(input: TaskInput & { doneOn?: string | null; calSync?:
 /** 이력에 남길 사람이 읽는 값. 상태·우선순위는 이전 체계 원본 값도 함께 해석한다. */
 export function displayValue(k: keyof TaskInput, v: unknown): string {
   if (v === undefined || v === null || v === '') return '';
+  if (Array.isArray(v)) return v.join(', ');
   if (k === 'important') return v ? '중요' : '일반';
   if (k === 'status') return STATUS_LABEL[v as Status] ?? LEGACY_STATUS_LABEL[v as string] ?? String(v);
   if (k === 'priority') return PRIORITY_LABEL[(normalizePriority(String(v)) ?? '') as Priority] ?? String(v);

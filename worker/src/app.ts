@@ -1,7 +1,7 @@
 import { openWord } from './word.ts';
 import {
   AREAS, CLOSED, LEGACY_STATUS, LEGACY_VIEWS, PRIORITY_STORE, RECORD_KINDS, TASK_VIEWS, ValidationError, applyView, buildHome, byPriority, isIsoDate, isMonth, kstDate, kstRange,
-  normalizeStatus, parseCreate, parsePatch, timelineRows, STRUCTURE_HEADING, STRUCTURE_MAX, structureProgress, type Project,
+  normalizeStatus, parseCreate, parsePatch, plainId, sameIds, timelineRows, STRUCTURE_HEADING, STRUCTURE_MAX, structureProgress, type Project,
   type ApiErr, type Area, type HistoryEntry, type RecordKind, type Status, type Task, type TaskInput, type TaskView,
 } from '@awm/shared';
 import { AuthError, type Identity, type Verifier } from './auth.ts';
@@ -268,7 +268,8 @@ export function createApp(deps: Deps) {
     const diff: TaskInput = {};
     for (const [k, v] of Object.entries(changes) as [keyof TaskInput, unknown][]) {
       const cur = (current as unknown as Record<string, unknown>)[k];
-      if ((cur ?? '') !== (v ?? '')) (diff as Record<string, unknown>)[k] = v;
+      const differs = k === 'projectIds' ? !sameIds(cur as string[], v as string[]) : (cur ?? '') !== (v ?? '');
+      if (differs) (diff as Record<string, unknown>)[k] = v;
     }
     if (!Object.keys(diff).length) return { data: { task: current, changed: [] } };
 
@@ -277,8 +278,11 @@ export function createApp(deps: Deps) {
     const at = new Date(now()).toISOString();
     // For status/priority the "from" value is the stored original (e.g. 보류, P0), so the legacy value stays recoverable from history.
     const before = (k: keyof TaskInput) => (k === 'status' ? current.rawStatus : k === 'priority' ? current.rawPriority : (current as any)[k]);
+    // 프로젝트 연결은 이력에 ID가 아니라 프로젝트 이름으로 남긴다.
+    const names = diff.projectIds ? await projectNames([...current.projectIds, ...diff.projectIds]) : null;
+    const shown = (k: keyof TaskInput, v: unknown) => (k === 'projectIds' && names ? (v as string[]).map((id) => names.get(plainId(id)) ?? '(이름 없음)').join(', ') : displayValue(k, v));
     for (const [k, v] of Object.entries(diff) as [keyof TaskInput, unknown][])
-      history.push({ at, field: FIELD_LABEL[k], from: displayValue(k, before(k)), to: displayValue(k, v), reason });
+      history.push({ at, field: FIELD_LABEL[k], from: shown(k, before(k)), to: shown(k, v), reason });
     if (diff.status === 'DONE' && !current.doneOn) extra.doneOn = today;
     if (diff.status && diff.status !== 'DONE' && current.status === 'DONE') extra.doneOn = null; // 재개
     if (extra.doneOn !== undefined) history.push({ at, field: TASK.doneOn, from: current.doneOn ?? '', to: extra.doneOn ?? '', reason });
@@ -290,7 +294,7 @@ export function createApp(deps: Deps) {
     // Property update and history append are independent: run them together. The update response is the saved state.
     const [updated] = await Promise.all([deps.notion.updatePage(page.id, taskProps({ ...diff, ...extra })), appendHistory(page.id, history)]);
     const fresh = toTask(updated, today);
-    const mismatched = (Object.keys(diff) as (keyof TaskInput)[]).filter((k) => ((fresh as any)[k] ?? '') !== ((diff as any)[k] ?? ''));
+    const mismatched = (Object.keys(diff) as (keyof TaskInput)[]).filter((k) => k === 'projectIds' ? !sameIds(fresh.projectIds, diff.projectIds) : ((fresh as any)[k] ?? '') !== ((diff as any)[k] ?? ''));
     return {
       data: { task: fresh, changed: Object.keys(diff) },
       ...(mismatched.length ? { warning: `저장 후 확인 결과 일치하지 않는 항목: ${mismatched.map((k) => FIELD_LABEL[k]).join(', ')}. 동시에 다른 곳에서 수정됐을 수 있습니다. 새로고침 후 확인하세요.` } : {}),
@@ -303,6 +307,29 @@ export function createApp(deps: Deps) {
     const children = entries.map(historyBlock);
     if (heading) await deps.notion.appendBlocks(pageId, children, heading.id);
     else await deps.notion.appendBlocks(pageId, [{ object: 'block', type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: HISTORY_HEADING } }] } }, ...children]);
+  }
+
+  async function projectNames(ids: string[]) {
+    const unique = [...new Map(ids.map((id) => [plainId(id), id])).values()];
+    const pages = await Promise.all(unique.map((id) => pageIn(id, deps.ds.projects).catch(() => null)));
+    return new Map(pages.filter((p): p is NotionPage => !!p).map((p) => [plainId(p.id), toProject(p).title]));
+  }
+
+  /** 이름으로 프로젝트를 만든다. 같은 이름(앞뒤 공백·대소문자 무시)이 이미 있으면 그 프로젝트를 돌려준다. */
+  async function createProject(raw: unknown) {
+    const r = (raw ?? {}) as Record<string, unknown>;
+    const title = typeof r.title === 'string' ? r.title.trim() : '';
+    if (!title || title.length > 100) throw new ValidationError('프로젝트 이름은 1~100자로 입력하세요.');
+    const area = r.area == null || r.area === '' ? null : parseArea(String(r.area));
+    const { pages } = await queryAll(deps.ds.projects, {});
+    const same = pages.map(toProject).find((p) => p.title.trim().toLowerCase() === title.toLowerCase());
+    if (same) return { data: { project: same, existing: true } };
+    const created = await deps.notion.createPage(deps.ds.projects, {
+      [PROJECT.title]: { title: [{ type: 'text', text: { content: title } }] },
+      [PROJECT.status]: { status: { name: '진행' } },
+      ...(area ? { [PROJECT.area]: { select: { name: area } } } : {}),
+    });
+    return { data: { project: toProject(created), existing: false } };
   }
 
   async function listProjects(url: URL) {
@@ -703,6 +730,7 @@ export function createApp(deps: Deps) {
         }
         case 'PATCH tasks/:id': out = await patchTask(path[1], body); break;
         case 'GET projects': out = await listProjects(url); break;
+        case 'POST projects': out = await createProject(body); break;
         case 'GET projects/:id': out = await projectDetail(path[1]); break;
         case 'PATCH projects/:id': out = await saveStructure(path[1], body); break;
         case 'POST records/:id': if (path[1] !== 'search' || path.length > 2) throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
@@ -715,7 +743,7 @@ export function createApp(deps: Deps) {
         case 'GET calendar': out = await calendar(url, req, who); break;
         default: throw new HttpError(404, 'NOT_FOUND', '경로를 찾을 수 없습니다.');
       }
-      return send(route === 'POST tasks' && !(out.data as any).existing ? 201 : 200, {
+      return send((route === 'POST tasks' || route === 'POST projects') && !(out.data as any).existing ? 201 : 200, {
         data: out.data, fetchedAt: new Date(now()).toISOString(), nextCursor: out.nextCursor ?? null, partial: !!out.partial,
         ...(out.warning ? { warning: out.warning } : {}),
       });

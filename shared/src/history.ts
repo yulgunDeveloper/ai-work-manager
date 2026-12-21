@@ -4,7 +4,7 @@ import type { HistoryEntry } from './types.ts';
  * 사용자 화면에 기본으로 보여 줄 주요 변경(DEV-08). 나머지(업무명 오타, 다음 행동 문구 등)는 '상세 이력'에서만 보인다.
  * 필드 이름은 Notion 속성명 그대로 기록된다.
  */
-export const MAJOR_HISTORY_FIELDS = ['생성', '삭제', '상태', '마감일', '확인 예정일', '담당자', '우선순위', '완료일'] as const;
+export const MAJOR_HISTORY_FIELDS = ['생성', '삭제', '상태', '마감일', '확인 예정일', '담당자', '우선순위', '완료일', '프로젝트'] as const;
 
 /** 근거 입력이 필요한 주요 변경: 완료 처리와 재개. */
 export function needsReason(h: Pick<HistoryEntry, 'field' | 'to' | 'from'>): boolean {

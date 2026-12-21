@@ -453,3 +453,16 @@ form.panel { display: flex; flex-direction: column; gap: 14px; }
   .demo-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .btn.demo-login { min-height: 40px; padding: 6px 12px; font-size: var(--fs-sm); }
 }
+
+/* 업무의 프로젝트: 상세의 이름표(누르면 프로젝트로), 수정 화면의 선택·생성 */
+.proj-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.detail-projs { margin: 10px 0 2px; }
+button.proj-tag { border: 0; cursor: pointer; font: inherit; font-size: var(--fs-xs); font-weight: 600; }
+.proj-link { max-width: 100%; padding: 4px 11px; }
+.proj-link:hover, .proj-option:hover { filter: brightness(0.96); text-decoration: underline; }
+.proj-chosen { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding-right: 4px; }
+.proj-x { border: 0; background: transparent; color: inherit; font-size: 15px; line-height: 1; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; }
+.proj-x:hover { background: rgba(0,0,0,.08); }
+.proj-pick > .proj-tags { margin: 2px 0 4px; }
+.proj-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.proj-option { opacity: .85; max-width: 16em; }

@@ -5,6 +5,13 @@ export const TEXT_FIELDS = ['requester', 'assignee', 'doneCriteria', 'nextAction
 export const DATE_FIELDS = ['due', 'followUp', 'requestedOn'] as const;
 const MAX_TEXT = 500;
 const MAX_TITLE = 200;
+const MAX_PROJECTS = 10;
+const PAGE_ID = /^[0-9a-f]{32}$|^[0-9a-f-]{36}$/i;
+
+/** 같은 Notion 페이지 ID인지 비교할 수 있게 대시를 빼고 소문자로 만든다. */
+export const plainId = (id: string) => id.replace(/-/g, '').toLowerCase();
+export const sameIds = (a: readonly string[] = [], b: readonly string[] = []) =>
+  [...new Set(a.map(plainId))].sort().join() === [...new Set(b.map(plainId))].sort().join();
 
 export class ValidationError extends Error {}
 
@@ -13,7 +20,7 @@ function fail(msg: string): never { throw new ValidationError(msg); }
 export function parseTaskInput(raw: unknown, partial: boolean): TaskInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail('입력 형식이 올바르지 않습니다.');
   const r = raw as Record<string, unknown>;
-  const allowed = new Set(['title', 'area', 'status', 'priority', 'important', ...TEXT_FIELDS, ...DATE_FIELDS]);
+  const allowed = new Set(['title', 'area', 'status', 'priority', 'important', 'projectIds', ...TEXT_FIELDS, ...DATE_FIELDS]);
   for (const k of Object.keys(r)) if (!allowed.has(k)) fail(`허용되지 않은 필드: ${k}`);
   const out: TaskInput = {};
   if ('title' in r) {
@@ -41,6 +48,12 @@ export function parseTaskInput(raw: unknown, partial: boolean): TaskInput {
     const v = r[k];
     if (typeof v !== 'string' || v.length > MAX_TEXT) fail(`${k}: ${MAX_TEXT}자 이하의 텍스트만 허용됩니다.`);
     out[k] = v.trim();
+  }
+  if ('projectIds' in r) {
+    const v = r.projectIds;
+    if (!Array.isArray(v) || v.length > MAX_PROJECTS || !v.every((x) => typeof x === 'string' && PAGE_ID.test(x))) fail(`프로젝트는 ${MAX_PROJECTS}개까지 고를 수 있습니다.`);
+    const seen = new Set<string>();
+    out.projectIds = (v as string[]).filter((x) => !seen.has(plainId(x)) && !!seen.add(plainId(x)));
   }
   for (const k of DATE_FIELDS) if (k in r) {
     const v = r[k];
