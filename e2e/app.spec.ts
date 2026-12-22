@@ -281,6 +281,21 @@ test('업무 수정: 기존 프로젝트를 고르고, 새 이름을 쓰고 Ente
   await expect(listRow.locator('button.proj-tag')).toHaveCount(0);
 });
 
+test('프로젝트 세부화면: 넓은 PC에서 목록은 왼쪽 끝, 세부화면은 오른쪽 끝까지', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'PC 화면 전용');
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await login(page, '#/projects');
+  await page.locator('.list-pane .row', { hasText: 'API 구조 개선' }).click();
+  await expect(page.locator('figure.struct')).toBeVisible();
+  const main = (await page.locator('main').boundingBox())!;
+  const list = (await page.locator('.list-pane').boundingBox())!;
+  const detail = (await page.locator('.detail-pane').boundingBox())!;
+  expect(Math.abs(list.x - main.x)).toBeLessThan(2);
+  expect(list.width).toBeLessThanOrEqual(421); // 목록 너비는 그대로
+  expect(Math.abs(detail.x + detail.width - (main.x + main.width))).toBeLessThan(20); // 스크롤바 여유
+  await noHorizontalOverflow(page);
+});
+
 test('TC-15 edit conflict shows my value and the latest value, overwrites nothing', async ({ page, request }) => {
   const title = `충돌 ${uniq()}`;
   await login(page);

@@ -219,6 +219,8 @@ main { flex: 1; min-width: 0; outline: none; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
 .split.has-detail { grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 0; }
 .split.has-detail .list-pane { padding-right: 16px; }
+/* 프로젝트: 목록은 왼쪽 끝(너비 그대로), 세부화면은 화면 오른쪽 끝까지 */
+.split.split-full { max-width: none; }
 .detail-pane { position: sticky; top: 64px; align-self: start; max-height: calc(100dvh - 64px); overflow: auto; padding: 4px 32px 48px 8px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 22px 22px; box-shadow: var(--shadow); }
 .panel-head { display: flex; align-items: center; gap: 8px; margin: -4px -8px 8px; }

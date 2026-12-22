@@ -14,7 +14,7 @@ export function Projects({ route }: { route: Route }) {
   const list = { ...all, data: all.data && all.data.filter((p) => !area || p.area === area) };
   const id = route.id;
   return (
-    <div className={`split${id ? ' has-detail' : ''}`}>
+    <div className={`split${id ? ' has-detail split-full' : ''}`}>
       <div className="list-pane page">
         <header className="page-head">
           <h1 className="grow">프로젝트</h1>
