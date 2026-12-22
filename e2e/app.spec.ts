@@ -281,19 +281,30 @@ test('업무 수정: 기존 프로젝트를 고르고, 새 이름을 쓰고 Ente
   await expect(listRow.locator('button.proj-tag')).toHaveCount(0);
 });
 
-test('프로젝트 세부화면: 넓은 PC에서 목록은 왼쪽 끝, 세부화면은 오른쪽 끝까지', async ({ page }, info) => {
+test('모든 탭의 세부화면 통일: 넓은 PC에서 목록은 왼쪽 끝, 세부화면은 오른쪽 끝까지', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'PC 화면 전용');
   await page.setViewportSize({ width: 1920, height: 1000 });
   await login(page, '#/projects');
-  await page.locator('.list-pane .row', { hasText: 'API 구조 개선' }).click();
-  await expect(page.locator('figure.struct')).toBeVisible();
-  const main = (await page.locator('main').boundingBox())!;
-  const list = (await page.locator('.list-pane').boundingBox())!;
-  const detail = (await page.locator('.detail-pane').boundingBox())!;
-  expect(Math.abs(list.x - main.x)).toBeLessThan(2);
-  expect(list.width).toBeLessThanOrEqual(421); // 목록 너비는 그대로
-  expect(Math.abs(detail.x + detail.width - (main.x + main.width))).toBeLessThan(20); // 스크롤바 여유
-  await noHorizontalOverflow(page);
+  const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+  for (const [hash, row] of [
+    ['#/projects', '.list-pane .row'], ['#/tasks', '.list-pane .row'], ['#/records', '.list-pane .row'],
+    ['#/month', '.tl[aria-label="월간 업무 기간"] .tl-row'],
+  ]) {
+    await page.goto(hash);
+    await page.locator(row).first().click();
+    await expect(page.locator('.detail-pane h2').first(), hash).toBeVisible();
+    const [main, list, detail] = [await box('main'), await box('.list-pane'), await box('.detail-pane')];
+    expect(Math.abs(list.x - main.x), hash).toBeLessThan(2);
+    expect(Math.abs(detail.x + detail.width - (main.x + main.width)), hash).toBeLessThan(20); // 스크롤바 여유
+    if (hash === '#/month') expect(detail.width, hash).toBeGreaterThan(560); // 예전 420px
+    else expect(Math.abs(list.width - 420), hash).toBeLessThan(2); // 목록 너비는 그대로
+    await noHorizontalOverflow(page);
+  }
+  // 월간은 세부화면을 열기 전에도 화면 전체를 쓴다
+  await page.goto('#/month');
+  await expect(page.locator('.detail-pane')).toHaveCount(0);
+  const [main, list] = [await box('main'), await box('.list-pane')];
+  expect(Math.abs(list.width - main.width)).toBeLessThan(2);
 });
 
 test('TC-15 edit conflict shows my value and the latest value, overwrites nothing', async ({ page, request }) => {

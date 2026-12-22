@@ -219,8 +219,8 @@ main { flex: 1; min-width: 0; outline: none; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 1240px; margin: 0 auto; }
 .split.has-detail { grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 0; }
 .split.has-detail .list-pane { padding-right: 16px; }
-/* 프로젝트: 목록은 왼쪽 끝(너비 그대로), 세부화면은 화면 오른쪽 끝까지 */
-.split.split-full { max-width: none; }
+/* 모든 탭 공통: 목록은 왼쪽 끝(너비 그대로), 세부화면은 화면 오른쪽 끝까지 */
+.split.has-detail { max-width: none; }
 .detail-pane { position: sticky; top: 64px; align-self: start; max-height: calc(100dvh - 64px); overflow: auto; padding: 4px 32px 48px 8px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 22px 22px; box-shadow: var(--shadow); }
 .panel-head { display: flex; align-items: center; gap: 8px; margin: -4px -8px 8px; }
@@ -297,7 +297,9 @@ form.panel { display: flex; flex-direction: column; gap: 14px; }
 }
 
 /* ---------- 업무 월간 타임라인: 날짜가 가로축, 업무마다 막대 하나 ---------- */
-.split-wide.has-detail { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); }
+/* 월간은 달력이 넓어야 하므로 목록 폭을 고정하지 않고 화면 전체를 달력과 세부화면이 나눠 쓴다. */
+.split.split-wide, .split-wide .list-pane { max-width: none; }
+.split-wide.has-detail { grid-template-columns: minmax(0, 1.8fr) minmax(340px, 1fr); }
 .tl-nav { display: flex; align-items: center; gap: 4px; margin: -6px 0 12px -10px; }
 .tl-nav h2 { font-size: 18px; min-width: 124px; text-align: center; font-variant-numeric: tabular-nums; }
 .tl-nav .btn { margin-left: 8px; }
